@@ -1,11 +1,12 @@
 """LLM access: one streaming chat interface over OpenAI / Anthropic / Gemini (via LiteLLM).
 
-    result = await complete("claude-sonnet-5", messages, tools=[...], on_text=print)
+    result = await complete("claude-sonnet-5-5", messages, tools=[...], on_text=print)
     result.text, result.tool_calls
 
-- Model names may be bare (`gpt-6-sol`, `claude-sonnet-5`, `gemini-3.8-flash`) or LiteLLM-qualified
-  (`anthropic/claude-…`); bare names get their provider prefix (`qualify_model`). Bare Gemini names
-  would otherwise go to Vertex AI; Mesh uses the Gemini API key.
+- Model names may be bare (`gpt-6.2-sol`, `claude-sonnet-5-5`, `gemini-3.8-flash`) or
+  LiteLLM-qualified (`anthropic/claude-…`); bare names get their provider prefix
+  (`qualify_model`). Bare Gemini names would otherwise go to Vertex AI; Mesh uses the Gemini API
+  key.
 - The API key is the caller's (`api_key`, e.g. the user's saved credential) or the server's
   (`OPENAI_API_KEY`, … in the backend settings).
 - Tools use the OpenAI function format; LiteLLM converts them for each provider. Streamed tool
@@ -218,7 +219,7 @@ def _describe(exc: Exception, model: str, litellm: ModuleType) -> str:
         return f"{name} didn't answer in time."
     if isinstance(exc, errors.BadRequestError) and "LLM Provider NOT provided" in str(exc):
         return (
-            f"Unknown model “{model}”. Use a name like gpt-6-sol, claude-sonnet-5 or "
+            f"Unknown model “{model}”. Use a name like gpt-6.2-sol, claude-sonnet-5-5 or "
             "gemini-3.8-flash, or prefix the provider (openai/…, anthropic/…, gemini/…)."
         )
     if isinstance(exc, errors.APIConnectionError):

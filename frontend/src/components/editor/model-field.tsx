@@ -63,7 +63,7 @@ export function ModelField({
             aria-invalid={invalid || undefined}
             aria-required={required || undefined}
             spellCheck={false}
-            placeholder="e.g. claude-sonnet-5"
+            placeholder="e.g. claude-sonnet-5-5"
           />
           <Autocomplete.Trigger
             aria-label="Show models"

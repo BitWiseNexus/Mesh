@@ -31,6 +31,21 @@ def test_recommended_models_are_known_to_litellm(provider: str, model: str) -> N
     assert info["mode"] == "chat" and info.get("supports_function_calling")
 
 
+def test_retired_models_are_no_longer_recommended(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A recommended model whose deprecation date has passed (the list is only reviewed when
+    LiteLLM is upgraded) drops out of the suggestions, and the next one becomes the default."""
+    first, second, *_ = models.RECOMMENDED["gemini"]
+    costs = {
+        f"gemini/{first}": {"deprecation_date": "2020-01-01"},
+        f"gemini/{second}": {"deprecation_date": "2999-01-01"},
+    }
+    monkeypatch.setattr(models, "_load_litellm", lambda: type("L", (), {"model_cost": costs}))
+    assert first not in models.recommended_models("gemini")
+    assert models.recommended_models("gemini")[0] == second
+    assert models.choose_default([], {"gemini"}, mocks=False) == second
+    assert models.recommended_models("no-such-provider") == []
+
+
 def test_known_models_leave_out_snapshots_and_previews() -> None:
     for provider in models.PROVIDER_ORDER:
         names = models.known_models(provider)
@@ -50,8 +65,8 @@ def test_the_agents_catalog_default_is_the_fallback_model() -> None:
 @pytest.mark.parametrize(
     ("saved", "server", "mocks", "expected"),
     [
-        (["anthropic", "openai"], {"gemini"}, True, "claude-sonnet-5"),  # newest saved key wins
-        ([], {"gemini", "openai"}, True, "gpt-6-sol"),  # server keys: fixed order
+        (["anthropic", "openai"], {"gemini"}, True, "claude-sonnet-5-5"),  # newest saved key wins
+        ([], {"gemini", "openai"}, True, "gpt-6.2-sol"),  # server keys: fixed order
         ([], {"gemini"}, False, "gemini-3.8-flash"),
         ([], set(), True, "mock/echo"),  # nothing configured: the mock model, outside production
         ([], set(), False, models.FALLBACK_MODEL),
@@ -87,7 +102,7 @@ def test_model_list(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "gpt-" in openai.prefixes and by_id["anthropic"].prefixes == ["claude-"]
     assert by_id["mock"].models == ["mock/echo", "mock/tools"]
     assert by_id["mock"].recommended == []
-    assert default == "gpt-6-sol"
+    assert default == "gpt-6.2-sol"
 
     use(monkeypatch, server=set(), production=True)
     providers, default = models.model_list([])
@@ -127,7 +142,7 @@ def test_models_api_follows_the_callers_saved_keys(
 ) -> None:
     use(monkeypatch, server={"openai"})
     body = client.get("/models").json()
-    assert body["default"] == "gpt-6-sol"
+    assert body["default"] == "gpt-6.2-sol"
     assert {p["id"]: p["key"] for p in body["providers"]}["anthropic"] == "none"
 
     for provider in ("tavily", "anthropic"):  # newest last; tavily isn't an LLM provider
@@ -136,7 +151,7 @@ def test_models_api_follows_the_callers_saved_keys(
         )
         assert response.status_code == 201
     body = client.get("/models").json()
-    assert body["default"] == "claude-sonnet-5"
+    assert body["default"] == "claude-sonnet-5-5"
     keys = {p["id"]: p["key"] for p in body["providers"]}
     assert keys == {
         "openai": "server",
@@ -146,7 +161,7 @@ def test_models_api_follows_the_callers_saved_keys(
     }
 
     app.dependency_overrides[get_current_user] = lambda: AuthUser(uid="bob")  # not Alice's keys
-    assert client.get("/models").json()["default"] == "gpt-6-sol"
+    assert client.get("/models").json()["default"] == "gpt-6.2-sol"
 
 
 def test_models_api_needs_sign_in() -> None:

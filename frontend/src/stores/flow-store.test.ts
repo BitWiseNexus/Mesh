@@ -22,21 +22,21 @@ describe("flow store", () => {
   it("adds nodes with registry defaults and selects them", () => {
     const id = store().addNode("agent_node", { x: 10, y: 20 });
     const node = store().nodes.find((n) => n.id === id)!;
-    expect(node.data).toMatchObject({ model: "gpt-6-sol", temperature: 0.7 });
+    expect(node.data).toMatchObject({ model: "gpt-6.2-sol", temperature: 0.7 });
     expect(store().selectedNodeId).toBe(id);
   });
 
   it("gives new agents the suggested default model (not other nodes, not existing ones)", () => {
     const before = store().addNode("agent_node", { x: 0, y: 0 });
-    store().setDefaultModel("claude-sonnet-5");
+    store().setDefaultModel("claude-sonnet-5-5");
     const agent = store().addNode("agent_node", { x: 0, y: 100 });
     const tool = store().addNode("tool_http", { x: 0, y: 200 });
     const data = (id: string) => store().nodes.find((n) => n.id === id)!.data;
-    expect(data(agent).model).toBe("claude-sonnet-5");
-    expect(data(before).model).toBe("gpt-6-sol");
+    expect(data(agent).model).toBe("claude-sonnet-5-5");
+    expect(data(before).model).toBe("gpt-6.2-sol");
     expect(data(tool).model).toBeUndefined();
     store().newFlow("blank"); // editor configuration survives switching flows
-    expect(store().defaultModel).toBe("claude-sonnet-5");
+    expect(store().defaultModel).toBe("claude-sonnet-5-5");
     store().setDefaultModel(null);
   });
 

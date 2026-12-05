@@ -15,12 +15,12 @@ from functools import lru_cache
 from app.core.config import get_settings
 from app.llm import _PREFIXES, _PROVIDERS, MOCK_MODELS, _load_litellm, qualify_model
 
-#: Every name must be in LiteLLM's model map with tool calling (tests/test_models.py); revisit when
-#: upgrading LiteLLM.
+#: Every name must be in LiteLLM's model map with tool calling and not past its deprecation date
+#: (tests/test_models.py); revisit when upgrading LiteLLM. Last reviewed against LiteLLM 1.112.2.
 RECOMMENDED: dict[str, list[str]] = {
-    "openai": ["gpt-6-sol", "gpt-6-astra", "gpt-6-luna"],
-    "anthropic": ["claude-sonnet-5", "claude-opus-5-5", "claude-fable-5-1", "claude-haiku-4-5"],
-    "gemini": ["gemini-3.8-flash", "gemini-2.5-pro", "gemini-3.5-flash-lite"],
+    "openai": ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"],
+    "anthropic": ["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"],
+    "gemini": ["gemini-3.8-flash", "gemini-4-neon", "gemini-3.5-flash-lite"],
 }
 #: Ties between providers with a server key are broken in this order.
 PROVIDER_ORDER = ("openai", "anthropic", "gemini")
@@ -97,12 +97,25 @@ def key_source(provider: str | None, saved: list[str], server: set[str]) -> str:
     return "saved" if provider in saved else "server" if provider in server else "none"
 
 
+def _retired(provider: str, model: str) -> bool:
+    """Past its deprecation date in LiteLLM's model map: the provider has switched it off."""
+    costs = _load_litellm().model_cost
+    info = costs.get(f"{provider}/{model}") or costs.get(model) or {}
+    return (info.get("deprecation_date") or "9999") <= date.today().isoformat()
+
+
+def recommended_models(provider: str) -> list[str]:
+    """RECOMMENDED for `provider`, minus models retired since the list was last reviewed (so a
+    server that isn't upgraded for a while doesn't keep suggesting them)."""
+    return [m for m in RECOMMENDED.get(provider, []) if not _retired(provider, m)]
+
+
 def choose_default(saved: list[str], server: set[str], mocks: bool) -> str:
     """The model new agents get: the provider of the user's newest saved key, else one the server
     has a key for, else the mock model (when allowed), else the catalog default."""
     for provider in [*saved, *(p for p in PROVIDER_ORDER if p in server)]:
-        if provider in RECOMMENDED:
-            return RECOMMENDED[provider][0]
+        if recommended := recommended_models(provider):
+            return recommended[0]
     return MOCK_DEFAULT if mocks else FALLBACK_MODEL
 
 
@@ -113,7 +126,7 @@ def model_list(saved: list[str]) -> tuple[list[ProviderModels], str]:
     server = server_providers()
     providers: list[ProviderModels] = []
     for provider in PROVIDER_ORDER:
-        recommended = RECOMMENDED[provider]
+        recommended = recommended_models(provider)
         rest = [m for m in known_models(provider) if m not in recommended]
         providers.append(
             ProviderModels(

@@ -203,7 +203,7 @@
         }
       ],
       "defaultData": {
-        "model": "gpt-6-sol",
+        "model": "gpt-6.2-sol",
         "credential_id": null,
         "system_prompt": "",
         "prompt": "{{input}}",
@@ -216,7 +216,7 @@
           "key": "model",
           "label": "Model",
           "kind": "model",
-          "help": "Any model LiteLLM supports, e.g. claude-sonnet-5 or gpt-6-sol.",
+          "help": "Any model LiteLLM supports, e.g. claude-sonnet-5-5 or gpt-6.2-sol.",
           "required": true,
           "templated": false
         },
@@ -314,7 +314,7 @@
         }
       ],
       "defaultData": {
-        "model": "gpt-6-sol",
+        "model": "gpt-6.2-sol",
         "credential_id": null,
         "system_prompt": "",
         "prompt": "{{input}}",
@@ -327,7 +327,7 @@
           "key": "model",
           "label": "Model",
           "kind": "model",
-          "help": "Any model LiteLLM supports, e.g. claude-sonnet-5 or gpt-6-sol.",
+          "help": "Any model LiteLLM supports, e.g. claude-sonnet-5-5 or gpt-6.2-sol.",
           "required": true,
           "templated": false
         },

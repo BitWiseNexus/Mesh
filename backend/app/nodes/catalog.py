@@ -199,7 +199,7 @@ def agent_fields(*extra: FieldSpec, system_help: str | None = None) -> list[Fiel
             label="Model",
             kind="model",
             required=True,
-            help="Any model LiteLLM supports, e.g. claude-sonnet-5 or gpt-6-sol.",
+            help="Any model LiteLLM supports, e.g. claude-sonnet-5-5 or gpt-6.2-sol.",
         ),
         credential(
             "credential_id",

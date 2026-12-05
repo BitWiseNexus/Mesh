@@ -21,6 +21,8 @@ import { createConnection } from "node:net";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { isolatedTemp } from "./isolated-temp.mjs";
+
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const args = new Set(process.argv.slice(2));
 const isWindows = process.platform === "win32";
@@ -45,6 +47,9 @@ const services = [
     cwd: root,
     command: "firebase emulators:start --project demo-mesh",
     port: 4400, // emulator hub
+    // A temp folder of its own, so no other emulator session (a test run, another project) can
+    // delete the files uploaded here — see isolated-temp.mjs.
+    env: () => isolatedTemp("dev"),
     // The hub comes up first; the app needs Auth and Firestore.
     ready: () => allOpen([4400, emulatorConfig.auth.port, emulatorConfig.firestore.port]),
   },
@@ -232,7 +237,7 @@ for (const service of services) {
     cwd: service.cwd,
     shell: true,
     detached: !isWindows,
-    env: { ...process.env, FORCE_COLOR: "1" },
+    env: { ...process.env, ...service.env?.(), FORCE_COLOR: "1" },
   });
   children.push(child);
   prefixLines(service, child.stdout, process.stdout);
