@@ -5,9 +5,9 @@ status transitions and outputs reach Firestore; tokens and logs are stream-only 
 
     run_started    {run_id, trigger_id}
     node_started   {node_id, iteration?}                 iteration: inside a loop (1, 2, …)
-    token          {node_id, text}                       streamed LLM output
-    log            {node_id?, level, message}
-    tool_call      {node_id, tool_node_id, call_id, name, arguments}
+    token          {node_id, text, call_id?}             streamed LLM output
+    log            {node_id?, level, message, call_id?}
+    tool_call      {node_id, tool_node_id, call_id, name, arguments, parent_call_id?}
                    an agent (node_id) calls the node attached as its tool
     tool_result    {node_id, tool_node_id, call_id, status, output?, error?}
                    status: succeeded | failed (the error goes back to the agent)
@@ -20,6 +20,11 @@ status transitions and outputs reach Firestore; tokens and logs are stream-only 
     run_paused     {pending}                             nothing else can run until someone
                                                          answers the pending approvals (node ids)
     run_resumed    {}                                    a paused run continues
+
+Tool calls nest (a supervisor calls a worker agent, which calls its own tools), so they form a
+tree: `call_id` is unique within the run; a `tool_call` made by an agent that is itself running as
+a tool carries that call's id as `parent_call_id`, and so do — as `call_id` — the `token` and `log`
+events of whatever runs inside a call. Events of ordinary steps have neither.
 
 Every event also has `type` and `at` (ISO-8601 UTC); the event log adds `seq` (1, 2, …).
 """
@@ -58,20 +63,35 @@ def node_started(node_id: str, iteration: int | None = None) -> RunEvent:
     return event("node_started", node_id=node_id, iteration=iteration)
 
 
-def token(node_id: str, text: str) -> RunEvent:
-    return event("token", node_id=node_id, text=text)
+def token(node_id: str, text: str, call_id: str | None = None) -> RunEvent:
+    """`call_id`: the tool call this text was produced in (an agent running as a tool)."""
+    return event("token", node_id=node_id, call_id=call_id, text=text)
 
 
-def log(message: str, level: LogLevel = "info", node_id: str | None = None) -> RunEvent:
-    return event("log", node_id=node_id, level=level, message=message)
+def log(
+    message: str,
+    level: LogLevel = "info",
+    node_id: str | None = None,
+    call_id: str | None = None,
+) -> RunEvent:
+    return event("log", node_id=node_id, call_id=call_id, level=level, message=message)
 
 
-def tool_call(node_id: str, tool_node_id: str, call_id: str, name: str, arguments: Any) -> RunEvent:
+def tool_call(
+    node_id: str,
+    tool_node_id: str,
+    call_id: str,
+    name: str,
+    arguments: Any,
+    parent_call_id: str | None = None,
+) -> RunEvent:
+    """`parent_call_id`: the call the calling agent is itself running in, if it's a tool."""
     return event(
         "tool_call",
         node_id=node_id,
         tool_node_id=tool_node_id,
         call_id=call_id,
+        parent_call_id=parent_call_id,
         name=name,
         arguments=arguments,
     )

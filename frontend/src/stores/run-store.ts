@@ -7,14 +7,27 @@ import { create } from "zustand";
 
 import type { NodeRunStatus, RunEvent, RunInfo, RunStatus } from "@/lib/runs-api";
 
+/** One tool call of an agent. Calls form a tree: a worker agent's own calls hang from the call
+ *  it is answering. */
 export interface ToolCallRun {
   callId: string;
+  /** The agent that made the call. */
+  nodeId: string;
+  /** The node that ran as the tool ("" if the model named a tool that doesn't exist). */
   toolNodeId: string;
+  /** The call this one was made inside; none when a step made it. */
+  parentCallId?: string;
   name: string;
   arguments: unknown;
-  status: "running" | "succeeded" | "failed";
+  /** `cancelled`: the run ended while the tool was still working. */
+  status: "running" | "succeeded" | "failed" | "cancelled";
+  /** Text the tool streamed while working (agents used as tools). */
+  text: string;
   output?: unknown;
+  outputTruncated?: boolean;
   error?: string;
+  startedAt?: string;
+  finishedAt?: string;
 }
 
 export interface NodeRun {
@@ -28,8 +41,6 @@ export interface NodeRun {
   handles?: string[];
   startedAt?: string;
   finishedAt?: string;
-  /** Agents: the tool calls they made, in order. */
-  toolCalls?: ToolCallRun[];
   /** Tools: how often they were called. */
   calls?: number;
   /** Steps inside a loop: the current (or last) pass. */
@@ -61,9 +72,16 @@ export interface RunState {
   runId: string | null;
   phase: RunPhase;
   error: string | null;
+  /** Every node that took part: steps, and tools (their latest call, for the canvas). */
   nodes: Record<string, NodeRun>;
-  /** Node ids in the order they started. */
+  /** The steps, in the order they started. Tools aren't listed: see `calls`. */
   order: string[];
+  /** The agents' tool calls, by call id. */
+  calls: Record<string, ToolCallRun>;
+  /** Call ids in the order the calls were made (a call always comes after its parent). */
+  callOrder: string[];
+  /** A stored run that kept only part of its tool calls. */
+  callsTruncated: boolean;
   log: RunLogEntry[];
   startedAt: string | null;
   finishedAt: string | null;
@@ -86,6 +104,9 @@ export const IDLE_RUN: RunState = {
   error: null,
   nodes: {},
   order: [],
+  calls: {},
+  callOrder: [],
+  callsTruncated: false,
   log: [],
   startedAt: null,
   finishedAt: null,
@@ -126,12 +147,26 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         log: [...state.log, { at: event.at, level: "info", message: "Run started" }],
       };
     case "node_started":
-      return withNode(
+      // A step in a loop starts again: it shows its latest pass, and so do its calls.
+      return withoutCallsOf(
+        withNode(
+          event.node_id,
+          { status: "running", startedAt: event.at, text: "", iteration: event.iteration },
+          { at: event.at, level: "info", nodeId: event.node_id, message: "started" },
+        ),
         event.node_id,
-        { status: "running", startedAt: event.at, text: "", iteration: event.iteration },
-        { at: event.at, level: "info", nodeId: event.node_id, message: "started" },
       );
-    case "token":
+    case "token": {
+      if (event.call_id) {
+        // A tool at work (a worker agent): the text belongs to that call, not to the node —
+        // the same worker can be answering several calls at once.
+        const call = state.calls[event.call_id];
+        if (!call) return state;
+        return {
+          ...state,
+          calls: { ...state.calls, [call.callId]: { ...call, text: call.text + event.text } },
+        };
+      }
       return {
         ...state,
         nodes: {
@@ -139,6 +174,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
           [event.node_id]: { ...node(event.node_id), text: node(event.node_id).text + event.text },
         },
       };
+    }
     case "log":
       return {
         ...state,
@@ -148,65 +184,60 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         ],
       };
     case "tool_call": {
-      const agent = node(event.node_id);
       const call: ToolCallRun = {
         callId: event.call_id,
+        nodeId: event.node_id,
         toolNodeId: event.tool_node_id,
+        ...(event.parent_call_id ? { parentCallId: event.parent_call_id } : {}),
         name: event.name,
         arguments: event.arguments,
         status: "running",
+        text: "",
+        startedAt: event.at,
       };
       const withCall: RunState = {
         ...state,
-        nodes: {
-          ...state.nodes,
-          [event.node_id]: { ...agent, toolCalls: [...(agent.toolCalls ?? []), call] },
-        },
+        calls: { ...state.calls, [call.callId]: call },
+        callOrder: [...state.callOrder, call.callId],
         log: [
           ...state.log,
           { at: event.at, level: "info", nodeId: event.node_id, message: `calls ${event.name}` },
         ],
       };
       if (!event.tool_node_id) return withCall;
-      const tool = node(event.tool_node_id);
-      return applyNodePatch(withCall, event.tool_node_id, {
+      return patchNode(withCall, event.tool_node_id, {
         status: "running",
         startedAt: event.at,
         finishedAt: undefined,
-        text: "",
+        output: undefined,
         error: undefined,
-        calls: (tool.calls ?? 0) + 1,
+        calls: (node(event.tool_node_id).calls ?? 0) + 1,
       });
     }
     case "tool_result": {
-      const agent = node(event.node_id);
-      const patch = event.status === "succeeded" ? { output: event.output } : { error: event.error };
+      const call = state.calls[event.call_id];
+      const name = call?.name ?? "tool";
+      const result = event.status === "succeeded" ? { output: event.output } : { error: event.error };
       const withResult: RunState = {
         ...state,
-        nodes: {
-          ...state.nodes,
-          [event.node_id]: {
-            ...agent,
-            toolCalls: (agent.toolCalls ?? []).map((c) =>
-              c.callId === event.call_id ? { ...c, status: event.status, ...patch } : c,
-            ),
-          },
-        },
+        calls: call
+          ? {
+              ...state.calls,
+              [call.callId]: { ...call, status: event.status, finishedAt: event.at, ...result },
+            }
+          : state.calls,
         log: [
           ...state.log,
           {
             at: event.at,
             level: event.status === "failed" ? "warning" : "info",
             nodeId: event.node_id,
-            message:
-              event.status === "failed"
-                ? `${toolName(agent, event.call_id)} failed: ${event.error}`
-                : `${toolName(agent, event.call_id)} returned`,
+            message: event.status === "failed" ? `${name} failed: ${event.error}` : `${name} returned`,
           },
         ],
       };
       if (!event.tool_node_id) return withResult;
-      return applyNodePatch(withResult, event.tool_node_id, {
+      return patchNode(withResult, event.tool_node_id, {
         status: event.status,
         finishedAt: event.at,
         output: event.status === "succeeded" ? event.output : undefined,
@@ -234,6 +265,8 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     case "run_finished":
       return {
         ...state,
+        // Steps cut short were reported as they stopped; what they were calling wasn't.
+        ...settled(state.nodes, state.calls, event.at),
         phase: event.status,
         error: event.error ?? null,
         finishedAt: event.at,
@@ -307,25 +340,84 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
   }
 }
 
-const toolName = (agent: NodeRun, callId: string) =>
-  agent.toolCalls?.find((c) => c.callId === callId)?.name ?? "tool";
-
-/** `patch` applied to node `id` (added to the panel's order if new). */
-function applyNodePatch(state: RunState, id: string, patch: Partial<NodeRun>): RunState {
+/** `patch` applied to tool node `id`: its state for the canvas (it isn't a step of its own). */
+function patchNode(state: RunState, id: string, patch: Partial<NodeRun>): RunState {
   const current = state.nodes[id] ?? { status: "pending" as const, text: "" };
-  return {
-    ...state,
-    nodes: { ...state.nodes, [id]: { ...current, ...patch } },
-    order: state.order.includes(id) ? state.order : [...state.order, id],
-  };
+  return { ...state, nodes: { ...state.nodes, [id]: { ...current, ...patch } } };
 }
+
+/** `state` without the calls step `nodeId` made, and everything made inside them. */
+function withoutCallsOf(state: RunState, nodeId: string): RunState {
+  const gone = new Set<string>();
+  for (const id of state.callOrder) {
+    const call = state.calls[id];
+    if (call.parentCallId ? gone.has(call.parentCallId) : call.nodeId === nodeId) gone.add(id);
+  }
+  if (gone.size === 0) return state;
+  const callOrder = state.callOrder.filter((id) => !gone.has(id));
+  return { ...state, callOrder, calls: Object.fromEntries(callOrder.map((id) => [id, state.calls[id]])) };
+}
+
+/** `items` with whatever was still running marked as stopped. */
+function stopRunning<T extends NodeRun | ToolCallRun>(items: Record<string, T>, at?: string) {
+  if (!Object.values(items).some((item) => item.status === "running")) return items;
+  return Object.fromEntries(
+    Object.entries(items).map(([id, item]) => [
+      id,
+      item.status === "running" ? { ...item, status: "cancelled", finishedAt: at } : item,
+    ]),
+  ) as Record<string, T>;
+}
+
+/** Nodes and calls with nothing left running: for a run that has ended. */
+const settled = (
+  nodes: Record<string, NodeRun>,
+  calls: Record<string, ToolCallRun>,
+  at: string | undefined,
+): Pick<RunState, "nodes" | "calls"> => ({
+  nodes: stopRunning(nodes, at),
+  calls: stopRunning(calls, at),
+});
+
+const SETTLED: ReadonlySet<RunStatus> = new Set(["succeeded", "failed", "cancelled"]);
+
+const timeOf = (iso: string | null | undefined) => (iso ? Date.parse(iso) : NaN);
 
 /** The state of a run from its stored record (when the live stream is no longer available). */
 export function fromRunInfo(state: RunState, run: RunInfo): RunState {
   const ids = Object.keys(run.node_states).sort((a, b) =>
     (run.node_states[a].started_at ?? "").localeCompare(run.node_states[b].started_at ?? ""),
   );
-  const nodes: Record<string, NodeRun> = {};
+  let calls: Record<string, ToolCallRun> = {};
+  for (const c of run.tool_calls ?? []) {
+    // A call hangs from the call it was made in, or from its step's latest pass. (The server
+    // drops a looped step's earlier calls itself, except across a pause for approval.)
+    const attached = c.parent_call_id
+      ? c.parent_call_id in calls
+      : !(timeOf(c.started_at) < timeOf(run.node_states[c.node_id]?.started_at));
+    if (!attached) continue;
+    calls[c.call_id] = {
+      callId: c.call_id,
+      nodeId: c.node_id,
+      toolNodeId: c.tool_node_id,
+      ...(c.parent_call_id ? { parentCallId: c.parent_call_id } : {}),
+      name: c.name,
+      arguments: c.arguments,
+      status: c.status,
+      // Streamed text isn't stored; a finished worker's reply is the call's output.
+      text: c.status === "succeeded" && typeof c.output === "string" ? c.output : "",
+      output: c.output ?? undefined,
+      outputTruncated: c.output_truncated,
+      error: c.error ?? undefined,
+      startedAt: c.started_at,
+      finishedAt: c.finished_at ?? undefined,
+    };
+  }
+  const callOrder = Object.keys(calls);
+  // Runs recorded before calls were kept list their tools as rows of their own, as they did.
+  const nested = (run.tool_calls ?? []).length > 0;
+  const order = ids.filter((id) => !(nested && run.node_states[id].calls));
+  let nodes: Record<string, NodeRun> = {};
   for (const id of ids) {
     const s = run.node_states[id];
     nodes[id] = {
@@ -342,13 +434,18 @@ export function fromRunInfo(state: RunState, run: RunInfo): RunState {
       ...(s.iteration ? { iteration: s.iteration } : {}),
     };
   }
+  // A run that ended without saying what became of a node or call (the server restarted).
+  if (SETTLED.has(run.status)) ({ nodes, calls } = settled(nodes, calls, run.finished_at ?? undefined));
   return {
     ...state,
     runId: run.run_id,
     phase: run.status,
     error: run.error,
     nodes,
-    order: ids,
+    order,
+    calls,
+    callOrder,
+    callsTruncated: run.tool_calls_truncated ?? false,
     startedAt: run.started_at,
     finishedAt: run.finished_at,
     createdAt: run.created_at,

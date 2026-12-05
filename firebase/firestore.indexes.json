@@ -63,6 +63,11 @@
     },
     {
       "collectionGroup": "runs",
+      "fieldPath": "tool_calls",
+      "indexes": []
+    },
+    {
+      "collectionGroup": "runs",
       "fieldPath": "input",
       "indexes": []
     },

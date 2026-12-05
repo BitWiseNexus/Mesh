@@ -109,12 +109,12 @@ test("an agent calls tools: another agent and an API", async ({ editor, page }) 
   const lead = runPanel(page).getByRole("listitem", { name: "Lead Agent output" });
   const calls = lead.getByRole("list", { name: "Tool calls" });
   await expect(calls.getByRole("listitem")).toHaveCount(2);
-  await expect(calls).toContainText("writer");
   await expect(calls).toContainText("health_api");
-  // The sub-agent streamed its own reply into its own row.
-  await expect(runPanel(page).getByRole("listitem", { name: "Writer output" })).toContainText(
+  // The sub-agent's reply shows inside the call to it; it isn't a row of its own.
+  await expect(calls.getByRole("listitem", { name: "Writer output" })).toContainText(
     "Write about cats",
   );
+  await expect(runPanel(page).locator("ol > li")).toHaveCount(3);
   const result = runPanel(page).getByRole("listitem", { name: "Output output" });
   await expect(result).toContainText("Tool results: writer: Write about cats");
   await expect(result).toContainText('"status": "ok"'); // the real /health response

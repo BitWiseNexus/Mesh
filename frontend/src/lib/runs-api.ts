@@ -51,6 +51,29 @@ export interface NodeRunState {
   iteration?: number | null;
 }
 
+/** One tool call an agent made during a run, as stored. */
+export interface ToolCallRecord {
+  call_id: string;
+  /** The agent that made the call. */
+  node_id: string;
+  /** The node that ran as the tool ("" if the model named a tool that doesn't exist). */
+  tool_node_id: string;
+  /** The call this one was made inside (its agent was working as a tool itself). */
+  parent_call_id: string | null;
+  name: string;
+  /** A text preview when `arguments_truncated`. */
+  arguments: unknown;
+  arguments_truncated: boolean;
+  /** `cancelled`: the run ended while the tool was still working. */
+  status: "running" | "succeeded" | "failed" | "cancelled";
+  /** A text preview when `output_truncated`. */
+  output: unknown;
+  output_truncated: boolean;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
 /** A run in a flow's history (no node states). */
 export interface RunSummary {
   run_id: string;
@@ -78,6 +101,10 @@ export interface RunInfo {
   node_states: Record<string, NodeRunState>;
   /** Status `paused`: the gates waiting for a reviewer. */
   pending_approvals?: PendingApproval[];
+  /** The tool calls the run's agents made, oldest first (of a looped step: its latest pass). */
+  tool_calls?: ToolCallRecord[];
+  /** There were more calls than are kept. */
+  tool_calls_truncated?: boolean;
 }
 
 interface Stamped {
@@ -93,12 +120,19 @@ export type RunEvent =
       /** Inside a loop: which pass of the innermost loop (1, 2, …). */
       iteration?: number;
     })
-  | (Stamped & { type: "token"; node_id: string; text: string })
+  | (Stamped & {
+      type: "token";
+      node_id: string;
+      text: string;
+      /** Set when the node is working as a tool: the call it's answering. */
+      call_id?: string;
+    })
   | (Stamped & {
       type: "log";
       node_id?: string;
       level: "info" | "warning" | "error";
       message: string;
+      call_id?: string;
     })
   | (Stamped & {
       type: "tool_call";
@@ -106,7 +140,10 @@ export type RunEvent =
       node_id: string;
       /** The node attached as the tool ("" if the model named a tool that doesn't exist). */
       tool_node_id: string;
+      /** Unique in the run. */
       call_id: string;
+      /** The call the agent itself is answering, when it's working as a tool (a worker). */
+      parent_call_id?: string;
       name: string;
       arguments: unknown;
     })

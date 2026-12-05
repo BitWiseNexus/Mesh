@@ -1,7 +1,7 @@
 """Request/response models for runs (`/flows/{id}/runs`, `/runs/{id}`)."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +29,31 @@ class NodeRunState(BaseModel):
     calls: int | None = None
     #: Steps inside a loop: the pass this entry is from (the latest one).
     iteration: int | None = None
+
+
+class ToolCallRecord(BaseModel):
+    """One tool call an agent made during the run."""
+
+    call_id: str
+    #: The agent that made the call.
+    node_id: str
+    #: The node that ran as the tool ("" when the model asked for a tool that doesn't exist).
+    tool_node_id: str = ""
+    #: The call this one was made inside: `node_id` was itself running as a tool (a worker).
+    parent_call_id: str | None = None
+    #: The function name the model used.
+    name: str
+    #: What the model passed (a text preview when `arguments_truncated`).
+    arguments: Any = None
+    arguments_truncated: bool = False
+    #: `cancelled`: the run ended while the tool was still working.
+    status: Literal["running", "succeeded", "failed", "cancelled"]
+    #: The tool's result (a text preview when `output_truncated`).
+    output: Any = None
+    output_truncated: bool = False
+    error: str | None = None
+    started_at: datetime
+    finished_at: datetime | None = None
 
 
 class PendingApproval(BaseModel):
@@ -91,3 +116,7 @@ class RunInfo(BaseModel):
     node_states: dict[str, NodeRunState] = Field(default_factory=dict)
     #: Status `paused`: the Approval Gates waiting for a reviewer.
     pending_approvals: list[PendingApproval] = Field(default_factory=list)
+    #: Every tool call the run's agents made, oldest first (at most the first 200 are kept;
+    #: `tool_calls_truncated` says there were more).
+    tool_calls: list[ToolCallRecord] = Field(default_factory=list)
+    tool_calls_truncated: bool = False

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "Nested team",
+  "description": "A supervisor whose worker is a supervisor with a worker of its own (mock models: no keys needed).",
+  "nodes": [
+    {
+      "id": "node_t",
+      "type": "trigger_manual",
+      "ref": "trigger",
+      "data": { "input": "Ship it" },
+      "position": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "node_c",
+      "type": "agent_supervisor",
+      "ref": "ceo",
+      "data": { "label": "CEO", "model": "mock/tools", "prompt": "{{input}}" },
+      "position": { "x": 400, "y": 0 }
+    },
+    {
+      "id": "node_m",
+      "type": "agent_supervisor",
+      "ref": "manager",
+      "data": { "label": "Manager", "model": "mock/tools", "prompt": "{{input}}" },
+      "position": { "x": 400, "y": 300 }
+    },
+    {
+      "id": "node_d",
+      "type": "agent_node",
+      "ref": "dev",
+      "data": { "label": "Dev", "model": "mock/echo", "prompt": "Dev: {{input}}" },
+      "position": { "x": 400, "y": 600 }
+    },
+    {
+      "id": "node_o",
+      "type": "output_display",
+      "ref": "result",
+      "data": { "label": "Result" },
+      "position": { "x": 800, "y": 0 }
+    }
+  ],
+  "edges": [
+    { "id": "e1", "source": "node_t", "sourceHandle": "out", "target": "node_c", "targetHandle": "in" },
+    { "id": "e2", "source": "node_c", "sourceHandle": "out", "target": "node_o", "targetHandle": "in" },
+    { "id": "e3", "source": "node_c", "sourceHandle": "tools", "target": "node_m", "targetHandle": "tool", "type": "tool_connection" },
+    { "id": "e4", "source": "node_m", "sourceHandle": "tools", "target": "node_d", "targetHandle": "tool", "type": "tool_connection" }
+  ]
+}

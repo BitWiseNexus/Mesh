@@ -49,6 +49,9 @@ class ToolKind:
     description: Callable[[PlannedNode], str] | None = None
     #: How the single `input` parameter is described (when `{{input}}` is the whole argument).
     input_description: str = "What to pass to this tool"
+    #: An agent used as a tool: one call is a whole conversation, possibly with tool calls of
+    #: its own, so it gets the longer `AGENT_TOOL_TIMEOUT_SECONDS`.
+    agent: bool = False
 
 
 _TOOL_KINDS: dict[NodeType, ToolKind] = {}
@@ -60,6 +63,7 @@ def tool(
     parameters: Schema | None = None,
     description: Callable[[PlannedNode], str] | None = None,
     input_description: str | None = None,
+    agent: bool = False,
 ) -> Callable[[Executor], Executor]:
     """Registers the decorated executor as `node_type`'s implementation when used as a tool."""
 
@@ -67,7 +71,7 @@ def tool(
         if node_type in _TOOL_KINDS:
             raise RuntimeError(f"A tool for {node_type} is already registered")
         _TOOL_KINDS[node_type] = ToolKind(
-            fn, parameters, description, input_description or ToolKind.input_description
+            fn, parameters, description, input_description or ToolKind.input_description, agent
         )
         return fn
 
@@ -179,7 +183,9 @@ async def call_tool(
     name: str,
     raw_arguments: str,
 ) -> str:
-    """Runs one tool call of the agent in `ctx` and returns the result text for the model."""
+    """Runs one tool call of the agent in `ctx` and returns the result text for the model.
+    `call_id` must be unique in the run (RunContext.new_call_id): the tool runs "inside" it, so
+    whatever it streams, logs or calls in turn is reported as part of this call."""
     found = tools.get(name)
     tool_node_id = found.node.id if found else ""
     try:
@@ -199,11 +205,17 @@ async def call_tool(
             call_id,
             name,
             raw_arguments if arguments is None else arguments,
+            parent_call_id=ctx.call_id,
         )
     )
     if problem is None and found is not None and arguments is not None:
-        tool_ctx = ctx.run.node(found.node.id, input=found.input_from(arguments))
-        timeout = get_settings().tool_timeout_seconds
+        tool_ctx = ctx.run.node(found.node.id, input=found.input_from(arguments), call_id=call_id)
+        settings = get_settings()
+        timeout = (
+            settings.agent_tool_timeout_seconds
+            if found.kind.agent
+            else settings.tool_timeout_seconds
+        )
         try:
             async with asyncio.timeout(timeout):
                 result = await found.kind.run(tool_ctx)

@@ -106,13 +106,23 @@ describe("tool calls", () => {
   const call = (id: string, tool: string) =>
     e({ type: "tool_call", node_id: "a", tool_node_id: tool, call_id: id, name: `fn_${tool}`, arguments: { q: "x" } });
 
-  it("track calls on the agent and the tool node's latest status", () => {
+  it("track the calls and the tool node's latest status", () => {
     const running = replay(e({ type: "node_started", node_id: "a" }), call("c1", "s"));
     expect(running.nodes.s).toMatchObject({ status: "running", calls: 1 });
-    expect(running.nodes.a.toolCalls).toEqual([
-      { callId: "c1", toolNodeId: "s", name: "fn_s", arguments: { q: "x" }, status: "running" },
-    ]);
-    expect(running.order).toEqual(["a", "s"]);
+    expect(running.calls).toEqual({
+      c1: {
+        callId: "c1",
+        nodeId: "a",
+        toolNodeId: "s",
+        name: "fn_s",
+        arguments: { q: "x" },
+        status: "running",
+        text: "",
+        startedAt: at,
+      },
+    });
+    expect(running.callOrder).toEqual(["c1"]);
+    expect(running.order).toEqual(["a"]); // tools aren't steps: they show inside their agent
     expect(toolEdgeRunState(running.nodes, { target: "s" })).toBe("active");
 
     const done = [
@@ -121,10 +131,11 @@ describe("tool calls", () => {
       e({ type: "tool_result", node_id: "a", tool_node_id: "s", call_id: "c2", status: "succeeded", output: [1] }),
     ].reduce(applyRunEvent, running);
     expect(done.nodes.s).toMatchObject({ status: "succeeded", calls: 2, output: [1], error: undefined });
-    expect(done.nodes.a.toolCalls?.map((c) => [c.status, c.error ?? c.output])).toEqual([
+    expect(done.callOrder.map((id) => done.calls[id]).map((c) => [c.status, c.error ?? c.output])).toEqual([
       ["failed", "down"],
       ["succeeded", [1]],
     ]);
+    expect(done.calls.c2.finishedAt).toBe(at);
     expect(done.log.map((l) => [l.level, l.message]).slice(-3)).toEqual([
       ["warning", "fn_s failed: down"],
       ["info", "calls fn_s"],
@@ -134,9 +145,174 @@ describe("tool calls", () => {
     expect(toolEdgeRunState(done.nodes, { target: "never_called" })).toBeNull();
   });
 
-  it("a call to a tool that doesn't exist only shows on the agent", () => {
+  it("a call to a tool that doesn't exist is a call without a tool node", () => {
     const state = replay(call("c1", ""));
-    expect(Object.keys(state.nodes)).toEqual(["a"]);
+    expect(state.nodes).toEqual({});
+    expect(state.calls.c1).toMatchObject({ nodeId: "a", toolNodeId: "", status: "running" });
+  });
+
+  describe("of workers", () => {
+    // lead (a step) asks worker w twice at once; w uses its own tool s while answering c1.
+    const ask = (id: string) =>
+      e({ type: "tool_call", node_id: "lead", tool_node_id: "w", call_id: id, name: "w", arguments: { input: id } });
+    const team = () =>
+      replay(
+        e({ type: "node_started", node_id: "lead" }),
+        e({ type: "token", node_id: "lead", text: "Let me ask. " }),
+        ask("c1"),
+        ask("c2"),
+        e({ type: "token", node_id: "w", call_id: "c1", text: "one " }),
+        e({ type: "token", node_id: "w", call_id: "c2", text: "uno " }),
+        e({ type: "tool_call", node_id: "w", tool_node_id: "s", call_id: "c3", parent_call_id: "c1", name: "s", arguments: {} }),
+        e({ type: "tool_result", node_id: "w", tool_node_id: "s", call_id: "c3", status: "succeeded", output: "found" }),
+        e({ type: "token", node_id: "w", call_id: "c1", text: "two" }),
+        e({ type: "token", node_id: "w", call_id: "c2", text: "dos" }),
+      );
+
+    it("keep each call's streamed text apart, and out of the step's", () => {
+      const state = team();
+      expect(state.calls.c1.text).toBe("one two");
+      expect(state.calls.c2.text).toBe("uno dos");
+      expect(state.nodes.lead.text).toBe("Let me ask. ");
+      expect(state.nodes.w.text).toBe(""); // the worker node only carries a status for the canvas
+      expect(state.order).toEqual(["lead"]);
+    });
+
+    it("form a tree", () => {
+      const state = team();
+      expect(state.callOrder).toEqual(["c1", "c2", "c3"]);
+      expect(state.callOrder.map((id) => state.calls[id].parentCallId)).toEqual([undefined, undefined, "c1"]);
+      expect(state.calls.c3).toMatchObject({ nodeId: "w", toolNodeId: "s", status: "succeeded", output: "found" });
+    });
+
+    it("text for a call that was never announced is dropped", () => {
+      const state = replay(e({ type: "token", node_id: "w", call_id: "nope", text: "lost" }));
+      expect(state.nodes).toEqual({});
+      expect(state.calls).toEqual({});
+    });
+
+    it("are stopped when the run ends under them", () => {
+      const state = applyRunEvent(team(), e({ type: "run_finished", status: "cancelled" }));
+      expect(state.callOrder.map((id) => state.calls[id].status)).toEqual(["cancelled", "cancelled", "succeeded"]);
+      expect(state.calls.c1.finishedAt).toBe(at);
+      expect(state.nodes.w.status).toBe("cancelled"); // no spinner left on the canvas
+      expect(state.nodes.s.status).toBe("succeeded");
+    });
+
+    it("a step that runs again (a loop) starts with no calls", () => {
+      const other = e({ type: "tool_call", node_id: "b", tool_node_id: "s", call_id: "c9", name: "s", arguments: {} });
+      const again = [other, e({ type: "node_started", node_id: "lead", iteration: 2 })].reduce(applyRunEvent, team());
+      expect(again.callOrder).toEqual(["c9"]); // lead's calls and what was made inside them
+      expect(Object.keys(again.calls)).toEqual(["c9"]);
+      expect(again.nodes.w.calls).toBe(2); // the tool's badge still counts every call
+    });
+  });
+
+  describe("from a stored run", () => {
+    const later = "2026-01-01T00:00:05.000Z";
+    const state = (status: "running" | "succeeded" | "failed" | "cancelled", output: unknown = "done") => ({
+      status,
+      started_at: later,
+      finished_at: status === "running" ? null : later,
+      output: status === "succeeded" ? output : null,
+      output_truncated: false,
+      error: null,
+      handles: null,
+    });
+    const record = (id: string, node: string, tool: string, extra: Record<string, unknown> = {}) => ({
+      call_id: id,
+      node_id: node,
+      tool_node_id: tool,
+      parent_call_id: null,
+      name: tool,
+      arguments: { input: "x" },
+      arguments_truncated: false,
+      status: "succeeded" as const,
+      output: "answer",
+      output_truncated: false,
+      error: null,
+      started_at: later,
+      finished_at: later,
+      ...extra,
+    });
+    const run = (extra: Partial<RunInfo>): RunInfo => ({
+      run_id: "r",
+      flow_id: "f",
+      flow_version: 1,
+      status: "succeeded",
+      trigger_id: "t",
+      input: null,
+      error: null,
+      created_at: at,
+      started_at: at,
+      finished_at: later,
+      node_states: { lead: state("succeeded"), w: { ...state("succeeded"), calls: 1 } },
+      ...extra,
+    });
+
+    it("rebuild the tree; tools aren't rows of their own", () => {
+      const shown = fromRunInfo(
+        IDLE_RUN,
+        run({
+          tool_calls: [
+            record("c1", "lead", "w", { output_truncated: true }),
+            record("c2", "w", "s", { parent_call_id: "c1", status: "failed", output: null, error: "down" }),
+          ],
+          tool_calls_truncated: true,
+        }),
+      );
+      expect(shown.order).toEqual(["lead"]);
+      expect(shown.callOrder).toEqual(["c1", "c2"]);
+      expect(shown.calls.c1).toMatchObject({
+        nodeId: "lead",
+        toolNodeId: "w",
+        status: "succeeded",
+        text: "answer", // a worker's reply is its output
+        outputTruncated: true,
+        startedAt: later,
+      });
+      expect(shown.calls.c2).toMatchObject({ parentCallId: "c1", status: "failed", error: "down" });
+      expect(shown.callsTruncated).toBe(true);
+      expect(shown.nodes.w).toMatchObject({ status: "succeeded", calls: 1 }); // still there for the canvas
+    });
+
+    it("leave out calls of a step's earlier pass and whatever hangs from them", () => {
+      const shown = fromRunInfo(
+        IDLE_RUN,
+        run({
+          tool_calls: [
+            record("old", "lead", "w", { started_at: at }),
+            record("old_inner", "w", "s", { parent_call_id: "old", started_at: at }),
+            record("orphan", "w", "s", { parent_call_id: "never_stored" }),
+            record("new", "lead", "w"),
+          ],
+        }),
+      );
+      expect(shown.callOrder).toEqual(["new"]);
+    });
+
+    it("show nothing as running once the run has ended", () => {
+      const interrupted = run({
+        status: "failed",
+        node_states: { lead: state("running"), w: { ...state("running"), calls: 1 } },
+        tool_calls: [record("c1", "lead", "w", { status: "running", output: null, finished_at: null })],
+      });
+      const shown = fromRunInfo(IDLE_RUN, interrupted);
+      expect(shown.calls.c1).toMatchObject({ status: "cancelled", finishedAt: later });
+      expect(shown.nodes.lead.status).toBe("cancelled");
+      expect(shown.nodes.w.status).toBe("cancelled");
+      // A run that is still going keeps its spinners.
+      const live = fromRunInfo(IDLE_RUN, { ...interrupted, status: "running", finished_at: null });
+      expect(live.calls.c1.status).toBe("running");
+      expect(live.nodes.lead.status).toBe("running");
+    });
+
+    it("runs stored before calls were kept still list their tools as rows", () => {
+      const shown = fromRunInfo(IDLE_RUN, run({}));
+      expect(shown.order).toEqual(["lead", "w"]);
+      expect(shown.calls).toEqual({});
+      expect(shown.callsTruncated).toBe(false);
+    });
   });
 });
 

@@ -65,8 +65,11 @@ class Settings(BaseSettings):
     slack_bot_token: SecretStr | None = None
     telegram_bot_token: SecretStr | None = None
     llm_timeout_seconds: int = Field(default=120, ge=1)
-    #: One tool call of an agent (an agent used as a tool counts as one call).
+    #: One tool call of an agent.
     tool_timeout_seconds: int = Field(default=120, ge=1)
+    #: One call of an agent used as a tool or worker: a whole conversation, which may include
+    #: tool calls of its own (each with the limit above).
+    agent_tool_timeout_seconds: int = Field(default=300, ge=1)
 
     # Encryption of users' saved API keys: Fernet keys, comma-separated — the first encrypts, all
     # decrypt (rotation: put the new key first, re-save, then drop the old one). Required in

@@ -18,6 +18,7 @@ read as the raw value instead (`NodeContext.value`).
 """
 
 import json
+import uuid
 from collections.abc import Callable, Sequence
 from typing import Any, Protocol
 
@@ -161,19 +162,36 @@ class RunContext:
             return self.outputs.get(senders[0])
         return {self.plan.node(s).ref: self.outputs.get(s) for s in senders}
 
-    def node(self, node_id: str, *, input: Any = MISSING) -> "NodeContext":
+    def node(
+        self, node_id: str, *, input: Any = MISSING, call_id: str | None = None
+    ) -> "NodeContext":
         """The context for running `node_id`. `input` overrides what `{{input}}` is (a tool's
-        input is the arguments its agent called it with)."""
-        return NodeContext(self, self.plan.node(node_id), input=input)
+        input is the arguments its agent called it with); `call_id` is the tool call it runs in."""
+        return NodeContext(self, self.plan.node(node_id), input=input, call_id=call_id)
+
+    def new_call_id(self) -> str:
+        """An id for a tool call, unique in the run — the models' own ids aren't (two agents,
+        or two passes of a loop, can both produce `call_0`), and the run's calls form one tree."""
+        return uuid.uuid4().hex[:12]
 
 
 class NodeContext:
     """What an executor sees: its node, resolved input and config, and event helpers."""
 
-    def __init__(self, run: RunContext, node: PlannedNode, *, input: Any = MISSING) -> None:
+    def __init__(
+        self,
+        run: RunContext,
+        node: PlannedNode,
+        *,
+        input: Any = MISSING,
+        call_id: str | None = None,
+    ) -> None:
         self.run = run
         self.node = node
         self._input = input
+        #: The tool call this node runs in (None for a step): its tokens, logs and own tool
+        #: calls are reported as part of that call.
+        self.call_id = call_id
 
     @property
     def input(self) -> Any:
@@ -246,7 +264,7 @@ class NodeContext:
 
     def token(self, text: str) -> None:
         if text:
-            self.run.sink(events.token(self.node.id, text))
+            self.run.sink(events.token(self.node.id, text, self.call_id))
 
     def log(self, message: str, level: LogLevel = "info") -> None:
-        self.run.sink(events.log(message, level, self.node.id))
+        self.run.sink(events.log(message, level, self.node.id, self.call_id))

@@ -57,6 +57,7 @@ def supervisor_instructions(tools: list[AgentTool], extra: str) -> str:
         "answers with text. Pass everything it needs to know."
     ),
     input_description=AGENT_TASK,
+    agent=True,
 )
 @executor(NodeType.AGENT_SUPERVISOR)
 async def supervisor(ctx: NodeContext) -> NodeResult:

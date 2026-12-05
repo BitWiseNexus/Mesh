@@ -17,7 +17,7 @@ from app.repositories.runs import RunRepository
 from app.schemas.node_types import NodeType
 from app.services import launch
 from tests.conftest import FIRESTORE_EMULATOR, requires_firestore_emulator
-from tests.flows import edge, node
+from tests.flows import edge, node, tool_edge
 
 CLEAR_URL = f"{FIRESTORE_EMULATOR}/emulator/v1/projects/demo-mesh/databases/(default)/documents"
 
@@ -169,6 +169,95 @@ def test_cancel_stops_a_running_flow(client: TestClient) -> None:
     assert "out" not in record["node_states"]  # never started
     # Cancelling again is harmless.
     assert client.post(f"/runs/{run['run_id']}/cancel").json()["status"] == "cancelled"
+
+
+TEAM_FLOW = {
+    "name": "Team",
+    "nodes": [
+        node("t", "trigger_manual", "trigger", input="Plan a launch"),
+        node("lead", "agent_supervisor", "lead", model="mock/tools"),
+        node("manager", "agent_supervisor", "manager", model="mock/tools"),
+        node("dev", "agent_node", "dev", model="mock/echo", prompt="Dev: {{input}}"),
+        node("out", "output_display", "result"),
+    ],
+    "edges": [
+        edge("t", "lead"),
+        edge("lead", "out"),
+        tool_edge("lead", "manager"),
+        tool_edge("manager", "dev"),
+    ],
+}
+
+
+def test_a_runs_tool_calls_are_kept_as_a_tree(client: TestClient) -> None:
+    run = start(client, create_flow(client, TEAM_FLOW))
+    stream = read_stream(client, run["run_id"])
+    record = wait_for_status(client, run["run_id"], "succeeded")
+    assert record["tool_calls_truncated"] is False
+    outer, inner = record["tool_calls"]  # oldest first
+    assert [e["call_id"] for e in stream if e["type"] == "tool_call"] == [
+        outer["call_id"],
+        inner["call_id"],
+    ]
+    assert (outer["node_id"], outer["tool_node_id"], outer["name"]) == (
+        "lead",
+        "manager",
+        "manager",
+    )
+    assert outer["parent_call_id"] is None and outer["status"] == "succeeded"
+    assert outer["arguments"] == {"input": "Plan a launch"}
+    assert (inner["node_id"], inner["tool_node_id"]) == ("manager", "dev")
+    assert inner["parent_call_id"] == outer["call_id"]
+    assert inner["output"] == "Dev: Plan a launch" and inner["output_truncated"] is False
+    assert "Dev: Plan a launch" in outer["output"]
+    assert (
+        outer["started_at"] <= inner["started_at"] <= inner["finished_at"] <= outer["finished_at"]
+    )
+
+
+def test_a_looped_agents_record_keeps_the_calls_of_its_latest_pass(client: TestClient) -> None:
+    flow = {
+        "name": "Loop with a tool",
+        "nodes": [
+            node("t", "trigger_manual", "trigger", input="go"),
+            node("l", "logic_loop", "loop", max_iterations=2),
+            node("a", "agent_node", "agent", model="mock/tools", prompt="{{input}}"),
+            node("w", "agent_node", "writer", model="mock/echo", prompt="W: {{input}}"),
+            node("out", "output_display", "result"),
+        ],
+        "edges": [
+            edge("t", "l"),
+            edge("l", "a", "loop"),
+            edge("a", "l"),
+            edge("l", "out", "done"),
+            tool_edge("a", "w"),
+        ],
+    }
+    run = start(client, create_flow(client, flow))
+    stream = read_stream(client, run["run_id"])
+    assert stream[-1]["status"] == "succeeded"
+    made = [e["call_id"] for e in stream if e["type"] == "tool_call"]
+    assert len(made) == 2  # one per pass
+    record = wait_for_status(client, run["run_id"], "succeeded")
+    assert [c["call_id"] for c in record["tool_calls"]] == made[1:]
+    assert record["node_states"]["a"]["iteration"] == 2
+    assert record["node_states"]["w"]["calls"] == 2  # the tool's badge counts every call
+    assert record["tool_calls_truncated"] is False
+
+
+def test_cancelling_a_run_cancels_the_calls_in_flight(client: TestClient) -> None:
+    run = start(client, create_flow(client, TEAM_FLOW), input=" ".join(["word"] * 300))
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:  # until the innermost worker is busy
+        if len(client.get(f"/runs/{run['run_id']}").json()["tool_calls"]) == 2:
+            break
+        time.sleep(0.05)
+    record = client.post(f"/runs/{run['run_id']}/cancel").json()
+    assert record["status"] == "cancelled"
+    assert [c["status"] for c in record["tool_calls"]] == ["cancelled", "cancelled"]
+    assert all(c["finished_at"] for c in record["tool_calls"])
+    assert record["node_states"]["lead"]["status"] == "cancelled"
+    assert record["node_states"]["dev"]["status"] == "cancelled"  # the tool node's badge
 
 
 def test_invalid_flows_are_refused_with_their_issues(client: TestClient) -> None:

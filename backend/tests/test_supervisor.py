@@ -169,3 +169,46 @@ def test_a_supervisor_can_be_another_supervisors_worker() -> None:
     assert "Dev: Ship it" in output_of(events, "out")
     calls = [(e["node_id"], e["tool_node_id"]) for e in events if e["type"] == "tool_call"]
     assert calls == [("ceo", "manager"), ("manager", "dev")]
+    # The calls form a tree, and each worker's text is part of the call it answers.
+    outer, inner = (e for e in events if e["type"] == "tool_call")
+    assert "parent_call_id" not in outer and inner["parent_call_id"] == outer["call_id"]
+    streamed = {
+        (e["node_id"], e.get("call_id")) for e in events if e["type"] == "token" and e["text"]
+    }
+    assert streamed == {
+        ("ceo", None),
+        ("manager", outer["call_id"]),
+        ("dev", inner["call_id"]),
+    }
+
+
+def test_two_calls_to_the_same_worker_keep_their_text_apart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def fake_complete(model, messages, *, tools, tool_choice, on_text, **kwargs):
+        if model == "worker":
+            task = messages[-1]["content"]
+            for word in task.split():
+                on_text(word + " ")
+                await asyncio.sleep(0)  # let the other call write in between
+            return ChatResult(task)
+        if any(m["role"] == "tool" for m in messages):
+            return ChatResult("Done")
+        return ChatResult(
+            "",
+            [
+                ToolCall("call_0", "writer", json.dumps({"input": "one two three"})),
+                ToolCall("call_1", "writer", json.dumps({"input": "four five six"})),
+            ],
+        )
+
+    monkeypatch.setattr("app.nodes.executors.agent.complete", fake_complete)
+    status, events = run(team_flow({"model": "boss"}, writer={"model": "worker"}))
+    assert status == "succeeded"
+    first, second = (e["call_id"] for e in events if e["type"] == "tool_call")
+    tokens = [e for e in events if e["type"] == "token" and e["node_id"] == "writer"]
+    assert [e["call_id"] for e in tokens[:2]] == [first, second]  # they really interleave
+    text = {
+        call: "".join(e["text"] for e in tokens if e["call_id"] == call) for call in (first, second)
+    }
+    assert text == {first: "one two three ", second: "four five six "}

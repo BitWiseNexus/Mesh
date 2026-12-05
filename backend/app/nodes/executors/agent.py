@@ -17,6 +17,7 @@ AGENT_TASK = "The task: everything the agent needs to know (it can't see this co
         "needs to know."
     ),
     input_description=AGENT_TASK,
+    agent=True,
 )
 @executor(NodeType.AGENT_NODE)
 async def agent(ctx: NodeContext) -> NodeResult:
@@ -93,7 +94,8 @@ async def converse(
         messages.append(reply.assistant_message())
         results = await asyncio.gather(
             *(
-                call_tool(ctx, tools, call.id, call.name, call.arguments)
+                # A fresh id per call: the models' ids repeat across agents and loop passes.
+                call_tool(ctx, tools, ctx.run.new_call_id(), call.name, call.arguments)
                 for call in reply.tool_calls
             )
         )

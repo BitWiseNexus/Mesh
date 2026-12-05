@@ -121,37 +121,144 @@ function formatArguments(args: unknown): string {
 
 const shorten = (text: string, max = 300) => (text.length > max ? `${text.slice(0, max)}…` : text);
 
-function ToolCalls({ calls }: { calls: ToolCallRun[] }) {
+/** Text shown shortened, with a toggle for the rest. */
+function Clamped({ text, max = 300, className }: { text: string; max?: number; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const long = text.length > max;
+  return (
+    <p className={cn("break-words whitespace-pre-wrap", open && "max-h-48 overflow-auto", className)}>
+      {open || !long ? text : `${text.slice(0, max)}… `}
+      {long && (
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+          className="ml-1 font-medium text-foreground/80 underline-offset-2 hover:underline"
+        >
+          {open ? "Show less" : "Show more"}
+        </button>
+      )}
+    </p>
+  );
+}
+
+type NodeInfo = Record<string, { name: string; type: NodeType }>;
+
+/** The run's calls by what they hang from: the call they were made in, or the step. */
+type CallTree = Map<string, ToolCallRun[]>;
+const stepKey = (nodeId: string) => `step:${nodeId}`;
+
+function useCallTree(): CallTree {
+  const calls = useRunStore((s) => s.calls);
+  const callOrder = useRunStore((s) => s.callOrder);
+  return useMemo(() => {
+    const tree: CallTree = new Map();
+    for (const id of callOrder) {
+      const call = calls[id];
+      const key = call.parentCallId ?? stepKey(call.nodeId);
+      tree.set(key, [...(tree.get(key) ?? []), call]);
+    }
+    return tree;
+  }, [calls, callOrder]);
+}
+
+const isAgent = (type?: NodeType) => type === "agent_node" || type === "agent_supervisor";
+
+function ToolCalls({ calls, tree, info }: { calls: ToolCallRun[]; tree: CallTree; info: NodeInfo }) {
   return (
     <ul aria-label="Tool calls" className="mt-1.5 flex flex-col gap-1">
-      {calls.map((call) => (
-        <li key={call.callId} className="rounded-md bg-muted/60 px-2 py-1 text-xs">
-          <div className="flex items-center gap-1.5">
-            <Wrench className="size-3 shrink-0 text-muted-foreground" />
-            <span className="font-medium">{call.name}</span>
-            <span className="min-w-0 truncate text-muted-foreground">
-              ({shorten(formatArguments(call.arguments), 120)})
-            </span>
-            <span className="ml-auto">
-              <StatusIcon status={call.status} />
-            </span>
-          </div>
-          {call.status === "failed" && call.error && (
-            <p className="mt-0.5 text-destructive">{call.error}</p>
-          )}
-          {call.status === "succeeded" && (
-            <p className="mt-0.5 break-words whitespace-pre-wrap text-muted-foreground">
-              {shorten(formatOutput(call.output))}
-            </p>
-          )}
-        </li>
-      ))}
+      {calls.map((call) =>
+        isAgent(info[call.toolNodeId]?.type) ? (
+          <WorkerCall key={call.callId} call={call} tree={tree} info={info} />
+        ) : (
+          <li key={call.callId} className="rounded-md bg-muted/60 px-2 py-1 text-xs">
+            <div className="flex items-center gap-1.5">
+              <Wrench className="size-3 shrink-0 text-muted-foreground" />
+              <span className="font-medium">{call.name}</span>
+              <span className="min-w-0 truncate text-muted-foreground">
+                ({shorten(formatArguments(call.arguments), 120)})
+              </span>
+              <span className="ml-auto">
+                <StatusIcon status={call.status} />
+              </span>
+            </div>
+            {call.status === "failed" && call.error && (
+              <p className="mt-0.5 text-destructive">{call.error}</p>
+            )}
+            {call.status === "succeeded" && (
+              <Clamped text={formatOutput(call.output)} className="mt-0.5 text-muted-foreground" />
+            )}
+            {call.status === "cancelled" && <p className="mt-0.5 text-muted-foreground">Stopped</p>}
+          </li>
+        ),
+      )}
     </ul>
   );
 }
 
-function NodeOutput({ id, run, name, type }: { id: string; run: NodeRun; name: string; type?: NodeType }) {
+/** What a worker was asked: its task when that's all it got, else every argument. */
+function taskOf(args: unknown): string {
+  if (args && typeof args === "object" && !Array.isArray(args)) {
+    const values = Object.values(args);
+    if (values.length === 1 && typeof values[0] === "string") return values[0];
+  }
+  return formatArguments(args);
+}
+
+/** A call to an agent attached as a tool (a worker): what it was asked, what it did — its own
+ *  tool calls included — and what it answered, streamed live. */
+function WorkerCall({ call, tree, info }: { call: ToolCallRun; tree: CallTree; info: NodeInfo }) {
+  const { name, type } = info[call.toolNodeId];
+  const own = tree.get(call.callId);
+  const task = taskOf(call.arguments);
+  const body = call.status === "succeeded" ? formatOutput(call.output) : call.text;
+  return (
+    <li
+      aria-label={`${name} output`}
+      data-node-id={call.toolNodeId}
+      className="rounded-md border border-l-2 border-l-sky-500/50 bg-muted/30 px-2.5 py-1.5"
+    >
+      <div className="flex items-center gap-2 text-xs">
+        <StatusIcon status={call.status} />
+        <span className="font-medium">{name}</span>
+        <span className="text-muted-foreground">{NODE_REGISTRY[type].label}</span>
+        <span className="ml-auto tabular-nums text-muted-foreground">
+          {call.status === "cancelled" ? "stopped" : seconds(call.startedAt, call.finishedAt)}
+        </span>
+      </div>
+      {task && <Clamped text={`Asked: ${task}`} max={200} className="mt-1 text-xs text-muted-foreground" />}
+      {own && <ToolCalls calls={own} tree={tree} info={info} />}
+      {call.error && <p className="mt-1.5 text-sm text-destructive">{call.error}</p>}
+      {body && (
+        <pre className="mt-1.5 max-h-48 overflow-auto font-sans text-sm whitespace-pre-wrap break-words">
+          {body}
+          {call.status === "running" && <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-foreground/60 align-middle" />}
+        </pre>
+      )}
+      {call.outputTruncated && (
+        <p className="mt-1 text-xs text-muted-foreground">Answer shortened — it was too long to keep.</p>
+      )}
+    </li>
+  );
+}
+
+function NodeOutput({
+  id,
+  run,
+  name,
+  type,
+  tree,
+  info,
+}: {
+  id: string;
+  run: NodeRun;
+  name: string;
+  type?: NodeType;
+  tree: CallTree;
+  info: NodeInfo;
+}) {
   const isResult = type === "output_display";
+  const calls = tree.get(stepKey(id));
   const body =
     run.status === "running" || (run.text && typeof run.output === "string")
       ? run.text
@@ -177,7 +284,7 @@ function NodeOutput({ id, run, name, type }: { id: string; run: NodeRun; name: s
           {run.status === "skipped" ? "skipped" : seconds(run.startedAt, run.finishedAt)}
         </span>
       </div>
-      {run.toolCalls && run.toolCalls.length > 0 && <ToolCalls calls={run.toolCalls} />}
+      {calls && <ToolCalls calls={calls} tree={tree} info={info} />}
       {run.error && <p className="mt-1.5 text-sm text-destructive">{run.error}</p>}
       {body && (
         <pre className="mt-1.5 max-h-64 overflow-auto font-sans text-sm whitespace-pre-wrap break-words">
@@ -216,8 +323,14 @@ function OutputTab({ onAnswer }: { onAnswer: AnswerApproval }) {
   const order = useRunStore((s) => s.order);
   const nodes = useRunStore((s) => s.nodes);
   const error = useRunStore((s) => s.error);
+  const calls = useRunStore((s) => s.calls);
+  const callsTruncated = useRunStore((s) => s.callsTruncated);
   const info = useNodeInfo();
-  const textLength = order.reduce((n, id) => n + (nodes[id]?.text.length ?? 0), 0);
+  const tree = useCallTree();
+  // Everything that grows while a run streams: steps, their text, calls, the workers' text.
+  const textLength =
+    order.reduce((n, id) => n + (nodes[id]?.text.length ?? 0), 0) +
+    Object.values(calls).reduce((n, call) => n + call.text.length + 1, 0);
   return (
     <StickToBottom content={`${order.length}:${textLength}:${error}`}>
       <Approvals onAnswer={onAnswer} />
@@ -230,9 +343,16 @@ function OutputTab({ onAnswer }: { onAnswer: AnswerApproval }) {
             run={nodes[id]}
             name={info[id]?.name ?? id}
             type={info[id]?.type}
+            tree={tree}
+            info={info}
           />
         ))}
       </ol>
+      {callsTruncated && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          This run made more tool calls than are kept: the later ones aren&apos;t shown.
+        </p>
+      )}
       {error && (
         <p role="alert" id="run-error" className="mt-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
           {error}

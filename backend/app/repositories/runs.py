@@ -8,11 +8,19 @@ Document `runs/{run_id}`:
     node_states: {node_id: {status, started_at, finished_at, error, handles,
                             output_json, output_truncated, calls, iteration}}
                  (a tool node's entry is its latest call; `calls` counts them)
+    tool_calls: {call_id: {seq, node_id, tool_node_id, parent_call_id, name, status,
+                           started_at, finished_at, arguments_json, arguments_truncated,
+                           output_json, output_truncated, error}}
+                (every tool call of the run's agents, for the run panel; `parent_call_id`: the
+                 call it was made inside — a worker agent's own tool calls)
+                 A step that runs again (a loop) keeps the calls of its latest pass only.
+    tool_calls_truncated: true once more calls were made than are kept
 
 Outputs are stored as JSON text (`output_json`): Firestore can't hold arrays inside arrays, and
-indexing arbitrary output would waste writes (`node_states` is exempt from indexing). Each output
-is capped, and so is their total, to stay well below Firestore's 1 MiB document limit; a capped
-output keeps a text preview and `output_truncated: true`.
+indexing arbitrary output would waste writes (`node_states` and `tool_calls` are exempt from
+indexing). Each output is capped, and so is their total, to stay well below Firestore's 1 MiB
+document limit; a capped output keeps a text preview and `output_truncated: true`. Tool calls have
+their own, smaller caps and total: they're a trace, the outputs that matter are the steps'.
 
 A paused run's checkpoint (everything needed to resume, incl. the flow as it was) lives in
 `runs/{run_id}/state/checkpoint` as zlib-compressed JSON bytes — not readable by clients (rules
@@ -33,7 +41,14 @@ from google.cloud.firestore_v1.field_path import FieldPath
 
 from app.core.errors import ApiError, ConflictError, NotFoundError
 from app.engine.events import SETTLED_RUN_STATUSES, RunEvent
-from app.schemas.runs import NodeRunState, PendingApproval, PendingApprovalItem, RunInfo, RunSummary
+from app.schemas.runs import (
+    NodeRunState,
+    PendingApproval,
+    PendingApprovalItem,
+    RunInfo,
+    RunSummary,
+    ToolCallRecord,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -42,6 +57,13 @@ COLLECTION = "runs"
 OUTPUT_MAX_CHARS = 20_000
 #: Characters of output kept per run in total.
 RUN_OUTPUT_BUDGET = 600_000
+#: Tool calls kept per run; later ones still run and stream, but aren't stored.
+MAX_RECORDED_CALLS = 200
+#: Characters kept of one tool call's arguments, and of its result (or error).
+CALL_ARGUMENTS_MAX_CHARS = 2_000
+CALL_OUTPUT_MAX_CHARS = 8_000
+#: Characters kept for all tool calls of a run together.
+RUN_CALLS_BUDGET = 200_000
 INTERRUPTED = "The run was interrupted because the server restarted."
 SUMMARY_FIELDS = [
     "flow_name",
@@ -84,25 +106,34 @@ class CheckpointTooLargeError(Exception):
     """The run's state is too big to save while it waits."""
 
 
+def _clip(value: Any, limit: int) -> tuple[str, bool]:
+    """`value` as JSON text if that fits in `limit` characters; otherwise a text preview of it.
+    Returns (text, whether it was cut)."""
+    encoded = json.dumps(value, ensure_ascii=False, default=str)
+    if len(encoded) <= limit:
+        return encoded, False
+    preview = value if isinstance(value, str) else encoded
+    return preview[: max(limit, 0)], True
+
+
+def _unclip(text: str | None, truncated: bool) -> Any:
+    return text if truncated or text is None else json.loads(text)
+
+
 def _encode_content(content: Any) -> dict[str, Any]:
-    encoded = json.dumps(content, ensure_ascii=False, default=str)
-    if len(encoded) <= OUTPUT_MAX_CHARS:
-        return {"content_json": encoded, "content_truncated": False}
-    preview = content if isinstance(content, str) else encoded
-    return {"content_json": preview[:OUTPUT_MAX_CHARS], "content_truncated": True}
+    stored, truncated = _clip(content, OUTPUT_MAX_CHARS)
+    return {"content_json": stored, "content_truncated": truncated}
 
 
 def _pending(raw: dict[str, Any] | None) -> list[PendingApproval]:
     items = []
     for node_id, entry in (raw or {}).items():
-        encoded = entry.get("content_json")
         truncated = entry.get("content_truncated", False)
-        content = encoded if truncated or encoded is None else json.loads(encoded)
         items.append(
             PendingApproval(
                 node_id=node_id,
                 message=entry.get("message", ""),
-                content=content,
+                content=_unclip(entry.get("content_json"), truncated),
                 content_truncated=truncated,
                 allow_edit=entry.get("allow_edit", False),
                 requested_at=entry["requested_at"],
@@ -112,20 +143,43 @@ def _pending(raw: dict[str, Any] | None) -> list[PendingApproval]:
 
 
 def _node_state(raw: dict[str, Any]) -> NodeRunState:
-    output: Any = None
-    if (encoded := raw.get("output_json")) is not None:
-        output = encoded if raw.get("output_truncated") else json.loads(encoded)
+    truncated = raw.get("output_truncated", False)
     return NodeRunState(
         status=raw["status"],
         started_at=raw.get("started_at"),
         finished_at=raw.get("finished_at"),
-        output=output,
-        output_truncated=raw.get("output_truncated", False),
+        output=_unclip(raw.get("output_json"), truncated),
+        output_truncated=truncated,
         error=raw.get("error"),
         handles=raw.get("handles"),
         calls=raw.get("calls"),
         iteration=raw.get("iteration"),
     )
+
+
+def _tool_calls(raw: dict[str, Any] | None) -> list[ToolCallRecord]:
+    """The run's tool calls, in the order they were made."""
+    entries = sorted(
+        (raw or {}).items(), key=lambda item: (item[1]["started_at"], item[1].get("seq", 0))
+    )
+    return [
+        ToolCallRecord(
+            call_id=call_id,
+            node_id=entry["node_id"],
+            tool_node_id=entry.get("tool_node_id", ""),
+            parent_call_id=entry.get("parent_call_id"),
+            name=entry.get("name", ""),
+            arguments=_unclip(entry.get("arguments_json"), entry.get("arguments_truncated", False)),
+            arguments_truncated=entry.get("arguments_truncated", False),
+            status=entry["status"],
+            output=_unclip(entry.get("output_json"), entry.get("output_truncated", False)),
+            output_truncated=entry.get("output_truncated", False),
+            error=entry.get("error"),
+            started_at=entry["started_at"],
+            finished_at=entry.get("finished_at"),
+        )
+        for call_id, entry in entries
+    ]
 
 
 def _to_info(run_id: str, data: dict[str, Any]) -> RunInfo:
@@ -143,6 +197,8 @@ def _to_info(run_id: str, data: dict[str, Any]) -> RunInfo:
         finished_at=data.get("finished_at"),
         node_states={k: _node_state(v) for k, v in (data.get("node_states") or {}).items()},
         pending_approvals=_pending(data.get("pending_approvals")),
+        tool_calls=_tool_calls(data.get("tool_calls")),
+        tool_calls_truncated=data.get("tool_calls_truncated", False),
     )
 
 
@@ -221,6 +277,7 @@ class RunRepository:
             "finished_at": None,
             "node_states": {},
             "pending_approvals": {},
+            "tool_calls": {},
         }
         await ref.create(data)
         return _to_info(ref.id, data)
@@ -350,6 +407,12 @@ class RunRecorder:
         self._output_budget = RUN_OUTPUT_BUDGET
         #: Characters of each node's stored output (given back when it's replaced).
         self._output_sizes: dict[str, int] = {}
+        #: The tool calls kept, by call id; a call always comes after the call it was made in.
+        self._calls: dict[str, dict[str, Any]] = {}
+        self._calls_budget = RUN_CALLS_BUDGET
+        #: Characters each kept call takes from the budget (given back when it's dropped).
+        self._call_sizes: dict[str, int] = {}
+        self._call_seq = 0
         self._wake = asyncio.Event()
         self._closing = False
         self._worker = asyncio.create_task(self._write_loop(), name=f"run-recorder:{run_id}")
@@ -360,8 +423,10 @@ class RunRecorder:
         if kind == "run_started":
             self._pending |= {"status": "running", "started_at": at}
         elif kind == "node_started":
-            # A node in a loop starts again: its entry describes the latest pass.
+            # A node in a loop starts again: its entry describes the latest pass, and so do
+            # its tool calls.
             self._release_output(event["node_id"])
+            self._forget_calls(event["node_id"])
             state: dict[str, Any] = {"status": "running", "started_at": at}
             if event.get("iteration"):
                 state["iteration"] = event["iteration"]
@@ -376,27 +441,28 @@ class RunRecorder:
                 state |= self._encode_output(event["node_id"], event.get("output"))
             self._set_node(event["node_id"], state)
         elif kind == "tool_call":
-            # A tool node's state is its latest call (+ how many calls it got).
-            if not event["tool_node_id"]:
-                return  # the model called a tool that doesn't exist
-            previous = self._nodes.get(event["tool_node_id"], {})
-            self._release_output(event["tool_node_id"])
-            self._set_node(
-                event["tool_node_id"],
-                {"status": "running", "started_at": at, "calls": previous.get("calls", 0) + 1},
-            )
+            self._record_call(event, at)
+            # A tool node's state is its latest call (+ how many calls it got). No tool node:
+            # the model called a tool that doesn't exist.
+            if tool_id := event["tool_node_id"]:
+                previous = self._nodes.get(tool_id, {})
+                self._release_output(tool_id)
+                self._set_node(
+                    tool_id,
+                    {"status": "running", "started_at": at, "calls": previous.get("calls", 0) + 1},
+                )
         elif kind == "tool_result":
-            if not event["tool_node_id"]:
-                return
-            state = {**self._nodes.get(event["tool_node_id"], {}), "status": event["status"]}
-            state["finished_at"] = at
-            state.pop("output_json", None)
-            state.pop("error", None)
-            if event.get("error"):
-                state["error"] = event["error"]
-            else:
-                state |= self._encode_output(event["tool_node_id"], event.get("output"))
-            self._set_node(event["tool_node_id"], state)
+            self._record_result(event, at)
+            if tool_id := event["tool_node_id"]:
+                state = {**self._nodes.get(tool_id, {}), "status": event["status"]}
+                state["finished_at"] = at
+                state.pop("output_json", None)
+                state.pop("error", None)
+                if event.get("error"):
+                    state["error"] = event["error"]
+                else:
+                    state |= self._encode_output(tool_id, event.get("output"))
+                self._set_node(tool_id, state)
         elif kind == "approval_requested":
             node_id = event["node_id"]
             self._set_node(node_id, {**self._nodes.get(node_id, {}), "status": "waiting"})
@@ -414,6 +480,13 @@ class RunRecorder:
         elif kind == "run_resumed":
             self._pending |= {"status": "running", "error": None, "finished_at": None}
         elif kind == "run_finished":
+            # Steps cut short are reported by the runner; what they were calling isn't.
+            for call_id, call in list(self._calls.items()):
+                if call["status"] == "running":
+                    self._set_call(call_id, {**call, "status": "cancelled", "finished_at": at})
+            for node_id, state in list(self._nodes.items()):
+                if state.get("calls") and state["status"] == "running":
+                    self._set_node(node_id, {**state, "status": "cancelled", "finished_at": at})
             # Firestore rejects writing a field and one of its subfields in the same update.
             for key in [k for k in self._pending if k.startswith("pending_approvals.")]:
                 del self._pending[key]
@@ -433,18 +506,77 @@ class RunRecorder:
         # The whole entry, so a later write of the same node simply replaces it.
         self._pending[FieldPath("node_states", node_id).to_api_repr()] = state
 
+    def _set_call(self, call_id: str, call: dict[str, Any]) -> None:
+        self._calls[call_id] = call
+        self._pending[FieldPath("tool_calls", call_id).to_api_repr()] = call
+
+    def _charge_call(self, call_id: str, characters: int) -> None:
+        self._calls_budget -= characters
+        self._call_sizes[call_id] = self._call_sizes.get(call_id, 0) + characters
+
+    def _clip_call(self, call_id: str, value: Any, limit: int) -> tuple[str, bool]:
+        stored, truncated = _clip(value, min(limit, self._calls_budget))
+        self._charge_call(call_id, len(stored))
+        return stored, truncated
+
+    def _forget_calls(self, node_id: str) -> None:
+        """Drops the calls step `node_id` made in its earlier pass, with everything made inside
+        them (which makes room for the new pass's)."""
+        gone: set[str] = set()
+        for call_id, call in self._calls.items():
+            parent = call.get("parent_call_id")
+            if parent in gone or (parent is None and call["node_id"] == node_id):
+                gone.add(call_id)
+        for call_id in gone:
+            del self._calls[call_id]
+            self._calls_budget += self._call_sizes.pop(call_id, 0)
+            self._pending[FieldPath("tool_calls", call_id).to_api_repr()] = firestore.DELETE_FIELD
+
+    def _record_call(self, event: RunEvent, at: datetime) -> None:
+        call_id, parent = event["call_id"], event.get("parent_call_id")
+        # Past the cap — or inside a call that was: it would have nothing to hang from.
+        if len(self._calls) >= MAX_RECORDED_CALLS or (parent and parent not in self._calls):
+            self._pending["tool_calls_truncated"] = True
+            return
+        arguments, truncated = self._clip_call(
+            call_id, event.get("arguments"), CALL_ARGUMENTS_MAX_CHARS
+        )
+        self._call_seq += 1
+        call = {
+            "seq": self._call_seq,
+            "node_id": event["node_id"],
+            "tool_node_id": event["tool_node_id"],
+            "name": event["name"],
+            "status": "running",
+            "started_at": at,
+            "arguments_json": arguments,
+            "arguments_truncated": truncated,
+        }
+        if parent:
+            call["parent_call_id"] = parent
+        self._set_call(call_id, call)
+
+    def _record_result(self, event: RunEvent, at: datetime) -> None:
+        call_id = event["call_id"]
+        call = self._calls.get(call_id)
+        if call is None:
+            return  # not kept (see _record_call)
+        call = {**call, "status": event["status"], "finished_at": at}
+        if event.get("error"):
+            kept = event["error"][: max(min(CALL_OUTPUT_MAX_CHARS, self._calls_budget), 0)]
+            self._charge_call(call_id, len(kept))
+            call["error"] = kept or "…"
+        else:
+            output, truncated = self._clip_call(call_id, event.get("output"), CALL_OUTPUT_MAX_CHARS)
+            call |= {"output_json": output, "output_truncated": truncated}
+        self._set_call(call_id, call)
+
     def _release_output(self, node_id: str) -> None:
         self._output_budget += self._output_sizes.pop(node_id, 0)
 
     def _encode_output(self, node_id: str, output: Any) -> dict[str, Any]:
         self._release_output(node_id)
-        encoded = json.dumps(output, ensure_ascii=False, default=str)
-        limit = min(OUTPUT_MAX_CHARS, self._output_budget)
-        if len(encoded) <= limit:
-            stored, truncated = encoded, False
-        else:
-            preview = output if isinstance(output, str) else encoded
-            stored, truncated = preview[: max(limit, 0)], True
+        stored, truncated = _clip(output, min(OUTPUT_MAX_CHARS, self._output_budget))
         self._output_budget -= len(stored)
         self._output_sizes[node_id] = len(stored)
         return {"output_json": stored, "output_truncated": truncated}
