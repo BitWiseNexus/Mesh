@@ -1,8 +1,18 @@
 "use client";
 
-import { AlertCircle, History, Loader2, Plus, Search, Upload, Workflow } from "lucide-react";
+import {
+  AlertCircle,
+  History,
+  LayoutTemplate,
+  Loader2,
+  Plus,
+  Search,
+  Upload,
+  Workflow,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
+import { flushSync } from "react-dom";
 import { toast } from "sonner";
 
 import { AppHeader } from "@/components/app-header";
@@ -17,10 +27,12 @@ import { toFlowContent, type FlowSummary } from "@/lib/flows-api";
 import { useCreateFlow, useDeleteFlow, useDuplicateFlow, useFlowList } from "@/lib/flows-queries";
 import { plural } from "@/lib/format";
 import { discardLegacyDraft, findLegacyDraft } from "@/stores/flow-store";
+import { instantiateTemplate, type FlowTemplate } from "@/templates";
 import type { Flow } from "@/types/flow";
 
 import { FlowCard, FlowCardSkeleton } from "./flow-card";
 import { RenameFlowDialog } from "./rename-flow-dialog";
+import { TemplateGallery } from "./template-gallery";
 
 const errorMessage = (error: unknown, fallback: string) =>
   error instanceof ApiError ? error.message : fallback;
@@ -70,7 +82,15 @@ function LegacyDraftBanner({ onImport }: { onImport: (flow: Flow) => Promise<voi
   );
 }
 
-function EmptyState({ onCreate, creating }: { onCreate: () => void; creating: boolean }) {
+function EmptyState({
+  onCreate,
+  onBrowseTemplates,
+  creating,
+}: {
+  onCreate: () => void;
+  onBrowseTemplates: () => void;
+  creating: boolean;
+}) {
   return (
     <div className="flex flex-col items-center gap-3 rounded-xl border border-dashed px-6 py-16 text-center">
       <div className="flex size-12 items-center justify-center rounded-xl bg-muted">
@@ -78,13 +98,19 @@ function EmptyState({ onCreate, creating }: { onCreate: () => void; creating: bo
       </div>
       <h2 className="text-lg font-semibold">Create your first flow</h2>
       <p className="max-w-sm text-sm text-muted-foreground">
-        Flows connect triggers, AI agents, tools and actions. Start from a simple template and build
-        from there.
+        Flows connect triggers, AI agents, tools and actions. Start with a trigger and an output, or
+        from a template that already does something.
       </p>
-      <Button onClick={onCreate} disabled={creating}>
-        {creating ? <Loader2 className="animate-spin" /> : <Plus />}
-        New flow
-      </Button>
+      <div className="flex flex-wrap justify-center gap-2">
+        <Button variant="outline" onClick={onBrowseTemplates}>
+          <LayoutTemplate />
+          Browse templates
+        </Button>
+        <Button onClick={onCreate} disabled={creating}>
+          {creating ? <Loader2 className="animate-spin" /> : <Plus />}
+          New flow
+        </Button>
+      </div>
     </div>
   );
 }
@@ -99,6 +125,9 @@ export function FlowsDashboard() {
   const [confirm, confirmDialog] = useConfirm();
   const [renaming, setRenaming] = useState<FlowSummary | null>(null);
   const [query, setQuery] = useState("");
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  /** The template a flow is being created from. */
+  const [usingTemplate, setUsingTemplate] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const visible = useMemo(() => {
@@ -109,9 +138,11 @@ export function FlowsDashboard() {
       : list;
   }, [flows.data, query]);
 
-  const createAndOpen = async (flow: Flow, successMessage?: string) => {
+  /** `beforeOpening` runs once the flow exists, before the editor opens. */
+  const createAndOpen = async (flow: Flow, successMessage?: string, beforeOpening?: () => void) => {
     try {
       const created = await createFlow.mutateAsync(toFlowContent(flow));
+      beforeOpening?.();
       if (successMessage) toast.success(successMessage);
       router.push(`/flows/${created.flow_id}`);
     } catch (error) {
@@ -121,6 +152,24 @@ export function FlowsDashboard() {
   };
 
   const newFlow = () => void createAndOpen(createFlowFromTemplate("starter")).catch(() => {});
+
+  const createFromTemplate = async (template: FlowTemplate, defaultModel: string | null) => {
+    setUsingTemplate(template.id);
+    try {
+      await createAndOpen(
+        instantiateTemplate(template, defaultModel),
+        `Created “${template.flow.name}” from the template`,
+        // This page stays mounted, hidden, behind the editor (Next keeps routes alive), and a
+        // dialog can't finish closing in a hidden page: it would still be there, covering the
+        // list, on the way back. So the gallery is removed, at once, before the editor opens.
+        () => flushSync(() => setGalleryOpen(false)),
+      );
+    } catch {
+      // Reported by createAndOpen; the gallery stays open to try again.
+    } finally {
+      setUsingTemplate(null);
+    }
+  };
 
   const importFile = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -166,6 +215,13 @@ export function FlowsDashboard() {
       <AppHeader />
       {confirmDialog}
       <RenameFlowDialog flow={renaming} onOpenChange={(open) => !open && setRenaming(null)} />
+      {galleryOpen && (
+        <TemplateGallery
+          onClose={() => setGalleryOpen(false)}
+          onUse={(template, model) => void createFromTemplate(template, model)}
+          using={usingTemplate}
+        />
+      )}
       <input
         ref={fileInput}
         type="file"
@@ -198,6 +254,10 @@ export function FlowsDashboard() {
           <Button variant="outline" onClick={() => fileInput.current?.click()}>
             <Upload />
             Import
+          </Button>
+          <Button variant="outline" onClick={() => setGalleryOpen(true)}>
+            <LayoutTemplate />
+            Templates
           </Button>
           <Button onClick={newFlow} disabled={createFlow.isPending}>
             {createFlow.isPending ? <Loader2 className="animate-spin" /> : <Plus />}
@@ -235,7 +295,11 @@ export function FlowsDashboard() {
             </div>
           </div>
         ) : count === 0 ? (
-          <EmptyState onCreate={newFlow} creating={createFlow.isPending} />
+          <EmptyState
+            onCreate={newFlow}
+            onBrowseTemplates={() => setGalleryOpen(true)}
+            creating={createFlow.isPending}
+          />
         ) : visible.length === 0 ? (
           <p className="py-12 text-center text-sm text-muted-foreground">
             No flows match “{query}”.

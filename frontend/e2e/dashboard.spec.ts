@@ -46,6 +46,8 @@ test("create, rename, duplicate, search and delete flows", async ({ editor, page
   await cardAction(page, "Lead router (copy)", "Delete");
   await page.getByRole("button", { name: "Delete flow" }).click();
   await expect(page.getByRole("article")).toHaveCount(1);
+  // The card goes at once, before the server has answered: reloading now would cut the delete off.
+  await expect(page.getByText("Deleted “Lead router (copy)”")).toBeVisible();
   await page.reload();
   await expect(page.getByRole("article")).toHaveCount(1);
   await expect(card(page, "Lead router")).toBeVisible();

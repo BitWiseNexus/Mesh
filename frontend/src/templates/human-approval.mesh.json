@@ -1,0 +1,67 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "Human approval before sending",
+  "description": "An agent drafts a customer email, the flow waits for you to approve or edit it, and only then sends it.",
+  "nodes": [
+    {
+      "id": "node_request",
+      "type": "trigger_manual",
+      "ref": "request",
+      "data": {
+        "label": "Request",
+        "input": "A customer asks for a refund 40 days after buying. Our policy allows refunds within 30 days. Decline politely and offer store credit instead."
+      },
+      "position": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "node_writer",
+      "type": "agent_node",
+      "ref": "draft",
+      "data": {
+        "label": "Draft writer",
+        "system_prompt": "You draft customer emails for a person to review before they go out. Be warm, clear and brief. Reply with the email body only: no subject line, no notes to the reviewer.",
+        "prompt": "{{input}}",
+        "temperature": 0.5
+      },
+      "position": { "x": 400, "y": 0 }
+    },
+    {
+      "id": "node_gate",
+      "type": "hitl_approval",
+      "ref": "review",
+      "data": {
+        "label": "Review the draft",
+        "message": "Check the email before it goes out. You can edit it here.",
+        "allow_edit": true
+      },
+      "position": { "x": 800, "y": 0 }
+    },
+    {
+      "id": "node_email",
+      "type": "action_email",
+      "ref": "send_email",
+      "data": {
+        "label": "Send the email",
+        "to": "customer@example.com",
+        "subject": "About your refund request",
+        "body": "{{input}}",
+        "test_mode": true
+      },
+      "position": { "x": 1200, "y": -100 }
+    },
+    {
+      "id": "node_rejected",
+      "type": "output_display",
+      "ref": "discarded",
+      "data": { "label": "Discarded draft" },
+      "position": { "x": 1200, "y": 120 }
+    }
+  ],
+  "edges": [
+    { "id": "edge_1", "source": "node_request", "sourceHandle": "out", "target": "node_writer", "targetHandle": "in", "type": "data" },
+    { "id": "edge_2", "source": "node_writer", "sourceHandle": "out", "target": "node_gate", "targetHandle": "in", "type": "data" },
+    { "id": "edge_3", "source": "node_gate", "sourceHandle": "approved", "target": "node_email", "targetHandle": "in", "type": "data" },
+    { "id": "edge_4", "source": "node_gate", "sourceHandle": "rejected", "target": "node_rejected", "targetHandle": "in", "type": "data" }
+  ]
+}

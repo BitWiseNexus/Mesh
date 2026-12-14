@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "Answer from your documents",
+  "description": "Finds the passages in one of your knowledge bases that match a question, and has an agent answer from them, naming its sources.",
+  "nodes": [
+    {
+      "id": "node_question",
+      "type": "trigger_manual",
+      "ref": "question",
+      "data": { "label": "Question", "input": "How do I reset my password?" },
+      "position": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "node_retriever",
+      "type": "kb_retriever",
+      "ref": "passages",
+      "data": { "label": "Find passages", "knowledge_base_id": null, "query": "{{input}}", "top_k": 4 },
+      "position": { "x": 400, "y": 0 }
+    },
+    {
+      "id": "node_agent",
+      "type": "agent_node",
+      "ref": "answerer",
+      "data": {
+        "label": "Answer from passages",
+        "system_prompt": "Answer the question using only the passages you are given. After each fact, name the document it comes from in brackets. If the passages don't contain the answer, say that you couldn't find it in the documents. Don't guess.",
+        "prompt": "Question:\n{{question.output}}\n\nPassages:\n{{input}}",
+        "temperature": 0.2
+      },
+      "position": { "x": 800, "y": 0 }
+    },
+    {
+      "id": "node_answer",
+      "type": "output_display",
+      "ref": "answer",
+      "data": { "label": "Answer" },
+      "position": { "x": 1200, "y": 0 }
+    }
+  ],
+  "edges": [
+    { "id": "edge_1", "source": "node_question", "sourceHandle": "out", "target": "node_retriever", "targetHandle": "in", "type": "data" },
+    { "id": "edge_2", "source": "node_retriever", "sourceHandle": "out", "target": "node_agent", "targetHandle": "in", "type": "data" },
+    { "id": "edge_3", "source": "node_agent", "sourceHandle": "out", "target": "node_answer", "targetHandle": "in", "type": "data" }
+  ]
+}

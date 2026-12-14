@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "Content team",
+  "description": "A supervisor runs a small team: a researcher gathers facts, a writer drafts, a reviewer checks — and it returns the finished piece.",
+  "nodes": [
+    {
+      "id": "node_brief",
+      "type": "trigger_manual",
+      "ref": "brief",
+      "data": {
+        "label": "Brief",
+        "input": "Write a 300-word blog post on why small teams should write down their decisions. Audience: startup founders. Tone: practical, no hype."
+      },
+      "position": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "node_lead",
+      "type": "agent_supervisor",
+      "ref": "editor_in_chief",
+      "data": {
+        "label": "Editor in chief",
+        "system_prompt": "You run a small content team. Work in this order:\n1. Ask the Researcher for the facts, examples and angles the piece needs.\n2. Give the Writer the brief together with the research.\n3. Ask the Reviewer to check the draft against the brief.\n4. If the Reviewer finds problems, send the draft and the review back to the Writer once.\n\nAnswer with the final piece only, no commentary.",
+        "prompt": "{{input}}",
+        "max_rounds": 6
+      },
+      "position": { "x": 400, "y": 0 }
+    },
+    {
+      "id": "node_researcher",
+      "type": "agent_node",
+      "ref": "researcher",
+      "data": {
+        "label": "Researcher",
+        "system_prompt": "You research topics for writers. Search the web, then report the most useful facts, figures and examples as a short list, each with its source. Don't write the piece itself.",
+        "temperature": 0.3,
+        "tool_description": "Finds facts, figures and examples on a topic. Tell it the topic and what you need to know."
+      },
+      "position": { "x": 100, "y": 260 }
+    },
+    {
+      "id": "node_writer",
+      "type": "agent_node",
+      "ref": "writer",
+      "data": {
+        "label": "Writer",
+        "system_prompt": "You are a writer. Write the piece the brief asks for, using the research you are given. If you get review notes with an earlier draft, rewrite the draft to fix every point. Reply with the piece only.",
+        "tool_description": "Writes or rewrites the piece. Give it the brief, the research and any review notes with the earlier draft."
+      },
+      "position": { "x": 400, "y": 260 }
+    },
+    {
+      "id": "node_reviewer",
+      "type": "agent_node",
+      "ref": "reviewer",
+      "data": {
+        "label": "Reviewer",
+        "system_prompt": "You are an editor. Check the draft against the brief: accuracy, clarity, length and tone. If it is ready, say so in one line. Otherwise list the specific changes to make.",
+        "temperature": 0.2,
+        "tool_description": "Checks a draft against the brief. Give it both the draft and the brief."
+      },
+      "position": { "x": 700, "y": 260 }
+    },
+    {
+      "id": "node_search",
+      "type": "tool_web_search",
+      "ref": "web_search",
+      "data": { "max_results": 5 },
+      "position": { "x": 100, "y": 520 }
+    },
+    {
+      "id": "node_result",
+      "type": "output_display",
+      "ref": "final_piece",
+      "data": { "label": "Final piece" },
+      "position": { "x": 1000, "y": 0 }
+    }
+  ],
+  "edges": [
+    { "id": "edge_1", "source": "node_brief", "sourceHandle": "out", "target": "node_lead", "targetHandle": "in", "type": "data" },
+    { "id": "edge_2", "source": "node_lead", "sourceHandle": "out", "target": "node_result", "targetHandle": "in", "type": "data" },
+    { "id": "edge_3", "source": "node_lead", "sourceHandle": "tools", "target": "node_researcher", "targetHandle": "tool", "type": "tool_connection" },
+    { "id": "edge_4", "source": "node_lead", "sourceHandle": "tools", "target": "node_writer", "targetHandle": "tool", "type": "tool_connection" },
+    { "id": "edge_5", "source": "node_lead", "sourceHandle": "tools", "target": "node_reviewer", "targetHandle": "tool", "type": "tool_connection" },
+    { "id": "edge_6", "source": "node_researcher", "sourceHandle": "tools", "target": "node_search", "targetHandle": "tool", "type": "tool_connection" }
+  ]
+}

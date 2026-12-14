@@ -40,6 +40,18 @@ another terminal are reused, and an emulator left over from an earlier session i
 | http://localhost:8000/docs | API docs |
 | http://127.0.0.1:4000 | Firebase emulator UI |
 
+## Templates
+
+**Templates** on the Flows page opens a gallery of ready-made flows — a research assistant, a
+supervisor-led content team, a write–critique–improve loop, triage and routing, human approval
+before sending, answers from your documents, a webhook that replies with AI, and a scheduled
+briefing. **Use template** creates your own copy with your default model filled in. Templates
+start safe: messages are in Test mode, schedules are off, and each card says what to set up
+before the flow does things for real.
+
+Templates are plain flow exports in `frontend/src/templates/` — to add one, export a flow from
+the editor, drop the file there and list it in `index.ts` (the tests check the rest).
+
 ## Running flows
 
 Press **Run** in the editor (or Ctrl+Enter): the flow is saved, executed by the backend, and each

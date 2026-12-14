@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "Write, critique, improve",
+  "description": "A writer and a critic take turns in a loop until the critic approves the text, or after three rounds.",
+  "nodes": [
+    {
+      "id": "node_brief",
+      "type": "trigger_manual",
+      "ref": "brief",
+      "data": {
+        "label": "Brief",
+        "input": "A product description of about 80 words for a reusable steel water bottle that keeps drinks cold for 24 hours. For an online shop; no exclamation marks."
+      },
+      "position": { "x": 0, "y": 60 }
+    },
+    {
+      "id": "node_loop",
+      "type": "logic_loop",
+      "ref": "rounds",
+      "data": { "label": "Until approved", "max_iterations": 3, "until": "APPROVED" },
+      "position": { "x": 400, "y": 60 }
+    },
+    {
+      "id": "node_writer",
+      "type": "agent_node",
+      "ref": "writer",
+      "data": {
+        "label": "Writer",
+        "system_prompt": "You are a copywriter. Write the text the brief asks for. When you are given an earlier draft with an editor's notes, rewrite the draft so that every note is fixed. Reply with the text only.",
+        "prompt": "Brief:\n{{brief.output}}\n\nEarlier draft and the editor's notes (in the first round this is only the brief again):\n{{input}}"
+      },
+      "position": { "x": 800, "y": -40 }
+    },
+    {
+      "id": "node_critic",
+      "type": "agent_node",
+      "ref": "critic",
+      "data": {
+        "label": "Critic",
+        "system_prompt": "You are a demanding editor. Judge the draft against the brief.\n\nIf it is ready to publish, reply with the single word APPROVED on the first line, then the final text.\n\nIf it is not, reply with the draft, then a numbered list of the specific changes to make. In that case never use the word from the rule above.",
+        "prompt": "Brief:\n{{brief.output}}\n\nDraft:\n{{input}}",
+        "temperature": 0.2
+      },
+      "position": { "x": 1200, "y": -40 }
+    },
+    {
+      "id": "node_result",
+      "type": "output_display",
+      "ref": "final_text",
+      "data": { "label": "Final text" },
+      "position": { "x": 800, "y": 180 }
+    }
+  ],
+  "edges": [
+    { "id": "edge_1", "source": "node_brief", "sourceHandle": "out", "target": "node_loop", "targetHandle": "in", "type": "data" },
+    { "id": "edge_2", "source": "node_loop", "sourceHandle": "loop", "target": "node_writer", "targetHandle": "in", "type": "data" },
+    { "id": "edge_3", "source": "node_writer", "sourceHandle": "out", "target": "node_critic", "targetHandle": "in", "type": "data" },
+    { "id": "edge_4", "source": "node_critic", "sourceHandle": "out", "target": "node_loop", "targetHandle": "in", "type": "data" },
+    { "id": "edge_5", "source": "node_loop", "sourceHandle": "done", "target": "node_result", "targetHandle": "in", "type": "data" }
+  ]
+}

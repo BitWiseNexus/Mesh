@@ -1,0 +1,59 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "AI reply endpoint",
+  "description": "A webhook your site or app can call: an agent answers the message, the answer goes back in the HTTP response, and the exchange is logged to a table.",
+  "nodes": [
+    {
+      "id": "node_webhook",
+      "type": "trigger_webhook",
+      "ref": "request",
+      "data": {
+        "label": "Incoming message",
+        "method": "POST",
+        "test_body": "{\"name\": \"Ada\", \"message\": \"My order arrived damaged. What can I do?\"}"
+      },
+      "position": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "node_agent",
+      "type": "agent_node",
+      "ref": "support_agent",
+      "data": {
+        "label": "Support agent",
+        "system_prompt": "You are a support agent for an online shop. Reply to the customer's message in a friendly, practical way, in under 120 words. Use their name if you have it. If you can't solve it yourself, say what will happen next.",
+        "prompt": "Customer name: {{input.body.name}}\nMessage: {{input.body.message}}",
+        "temperature": 0.4
+      },
+      "position": { "x": 400, "y": 0 }
+    },
+    {
+      "id": "node_response",
+      "type": "action_http_response",
+      "ref": "response",
+      "data": {
+        "label": "Send the reply",
+        "status_code": 200,
+        "body": "{\"reply\": \"{{input}}\"}",
+        "content_type": "application/json"
+      },
+      "position": { "x": 800, "y": -100 }
+    },
+    {
+      "id": "node_log",
+      "type": "action_db_write",
+      "ref": "log",
+      "data": {
+        "label": "Log the exchange",
+        "table": "Support messages",
+        "row": "{\"name\": \"{{request.output.body.name}}\", \"message\": \"{{request.output.body.message}}\", \"reply\": \"{{input}}\"}"
+      },
+      "position": { "x": 800, "y": 120 }
+    }
+  ],
+  "edges": [
+    { "id": "edge_1", "source": "node_webhook", "sourceHandle": "out", "target": "node_agent", "targetHandle": "in", "type": "data" },
+    { "id": "edge_2", "source": "node_agent", "sourceHandle": "out", "target": "node_response", "targetHandle": "in", "type": "data" },
+    { "id": "edge_3", "source": "node_agent", "sourceHandle": "out", "target": "node_log", "targetHandle": "in", "type": "data" }
+  ]
+}

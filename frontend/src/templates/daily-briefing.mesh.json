@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "Daily briefing",
+  "description": "Every weekday morning an agent searches the web for news on your topic and emails you a five-point briefing.",
+  "nodes": [
+    {
+      "id": "node_schedule",
+      "type": "trigger_cron",
+      "ref": "schedule",
+      "data": { "label": "Weekday mornings", "cron": "0 8 * * 1-5", "timezone": "UTC", "enabled": false },
+      "position": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "node_agent",
+      "type": "agent_node",
+      "ref": "briefing",
+      "data": {
+        "label": "Briefing writer",
+        "system_prompt": "You write a short morning briefing. Search the web for the most important news of the last 24 hours on the topic. Write five bullet points: one sentence each, with the source's name in brackets. Finish with one line on what to watch today.",
+        "prompt": "Topic: artificial intelligence industry news\nDate: {{input.scheduled_at}}",
+        "temperature": 0.3
+      },
+      "position": { "x": 400, "y": 0 }
+    },
+    {
+      "id": "node_search",
+      "type": "tool_web_search",
+      "ref": "web_search",
+      "data": { "max_results": 8 },
+      "position": { "x": 400, "y": 260 }
+    },
+    {
+      "id": "node_email",
+      "type": "action_email",
+      "ref": "email",
+      "data": {
+        "label": "Email the briefing",
+        "to": "you@example.com",
+        "subject": "Your morning briefing",
+        "body": "{{input}}",
+        "test_mode": true
+      },
+      "position": { "x": 800, "y": 0 }
+    }
+  ],
+  "edges": [
+    { "id": "edge_1", "source": "node_schedule", "sourceHandle": "out", "target": "node_agent", "targetHandle": "in", "type": "data" },
+    { "id": "edge_2", "source": "node_agent", "sourceHandle": "out", "target": "node_email", "targetHandle": "in", "type": "data" },
+    { "id": "edge_3", "source": "node_agent", "sourceHandle": "tools", "target": "node_search", "targetHandle": "tool", "type": "tool_connection" }
+  ]
+}

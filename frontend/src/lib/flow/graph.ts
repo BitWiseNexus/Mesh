@@ -227,6 +227,11 @@ export function parseFlowJson(text: string): ParseResult {
   } catch {
     return { ok: false, error: "File is not valid JSON" };
   }
+  return parseFlow(raw);
+}
+
+/** `parseFlowJson` for JSON that is already parsed (e.g. a bundled template). */
+export function parseFlow(raw: unknown): ParseResult {
   if (!isObject(raw)) return { ok: false, error: "Flow must be a JSON object" };
   if (!Array.isArray(raw.nodes) || !Array.isArray(raw.edges)) {
     return { ok: false, error: "Flow needs `nodes` and `edges` arrays" };

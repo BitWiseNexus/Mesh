@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "Research assistant",
+  "description": "Ask a question: an agent searches the web, reads the most useful pages and answers with its sources.",
+  "nodes": [
+    {
+      "id": "node_question",
+      "type": "trigger_manual",
+      "ref": "question",
+      "data": {
+        "label": "Question",
+        "input": "What are the main differences between solid-state and lithium-ion batteries, and how close are solid-state batteries to mass production?"
+      },
+      "position": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "node_researcher",
+      "type": "agent_node",
+      "ref": "researcher",
+      "data": {
+        "label": "Researcher",
+        "system_prompt": "You are a careful researcher. Search the web for the question, then open the two or three most relevant results and read them before you answer.\n\nStart with a short, direct answer. Then list the key points. End with a \"Sources\" list of the pages you used (title and URL). If sources disagree, or you couldn't find something, say so instead of guessing.",
+        "prompt": "{{input}}",
+        "temperature": 0.3,
+        "max_tool_steps": 6
+      },
+      "position": { "x": 400, "y": 0 }
+    },
+    {
+      "id": "node_search",
+      "type": "tool_web_search",
+      "ref": "web_search",
+      "data": { "max_results": 5 },
+      "position": { "x": 260, "y": 260 }
+    },
+    {
+      "id": "node_reader",
+      "type": "tool_web_scraper",
+      "ref": "read_page",
+      "data": { "label": "Read page", "max_chars": 12000 },
+      "position": { "x": 540, "y": 260 }
+    },
+    {
+      "id": "node_answer",
+      "type": "output_display",
+      "ref": "answer",
+      "data": { "label": "Answer" },
+      "position": { "x": 800, "y": 0 }
+    }
+  ],
+  "edges": [
+    { "id": "edge_1", "source": "node_question", "sourceHandle": "out", "target": "node_researcher", "targetHandle": "in", "type": "data" },
+    { "id": "edge_2", "source": "node_researcher", "sourceHandle": "out", "target": "node_answer", "targetHandle": "in", "type": "data" },
+    { "id": "edge_3", "source": "node_researcher", "sourceHandle": "tools", "target": "node_search", "targetHandle": "tool", "type": "tool_connection" },
+    { "id": "edge_4", "source": "node_researcher", "sourceHandle": "tools", "target": "node_reader", "targetHandle": "tool", "type": "tool_connection" }
+  ]
+}

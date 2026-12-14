@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "flow_id": null,
+  "name": "Triage and route",
+  "description": "An agent classifies an incoming request; urgent ones alert the team on Slack, the rest go to a backlog table.",
+  "nodes": [
+    {
+      "id": "node_request",
+      "type": "trigger_manual",
+      "ref": "request",
+      "data": {
+        "label": "Incoming request",
+        "input": "Our checkout page has been showing an error for the last 20 minutes and customers can't pay."
+      },
+      "position": { "x": 0, "y": 0 }
+    },
+    {
+      "id": "node_classifier",
+      "type": "agent_node",
+      "ref": "classifier",
+      "data": {
+        "label": "Classifier",
+        "system_prompt": "You triage requests for a support team. A request is urgent when it describes an outage, a security problem, or lost money or data. Reply with exactly one word and nothing else: URGENT or NORMAL.",
+        "prompt": "{{input}}",
+        "temperature": 0
+      },
+      "position": { "x": 400, "y": 0 }
+    },
+    {
+      "id": "node_if",
+      "type": "logic_if",
+      "ref": "is_urgent",
+      "data": { "label": "Urgent?", "field": "{{input}}", "operator": "equals", "value": "URGENT" },
+      "position": { "x": 800, "y": 0 }
+    },
+    {
+      "id": "node_slack",
+      "type": "action_slack",
+      "ref": "alert",
+      "data": {
+        "label": "Alert the team",
+        "channel": "#support-urgent",
+        "text": "Urgent request:\n{{request.output}}",
+        "test_mode": true
+      },
+      "position": { "x": 1200, "y": -100 }
+    },
+    {
+      "id": "node_backlog",
+      "type": "action_db_write",
+      "ref": "backlog",
+      "data": {
+        "label": "Add to backlog",
+        "table": "Support backlog",
+        "row": "{\"request\": \"{{request.output}}\", \"priority\": \"normal\"}"
+      },
+      "position": { "x": 1200, "y": 120 }
+    }
+  ],
+  "edges": [
+    { "id": "edge_1", "source": "node_request", "sourceHandle": "out", "target": "node_classifier", "targetHandle": "in", "type": "data" },
+    { "id": "edge_2", "source": "node_classifier", "sourceHandle": "out", "target": "node_if", "targetHandle": "in", "type": "data" },
+    { "id": "edge_3", "source": "node_if", "sourceHandle": "true", "target": "node_slack", "targetHandle": "in", "type": "data" },
+    { "id": "edge_4", "source": "node_if", "sourceHandle": "false", "target": "node_backlog", "targetHandle": "in", "type": "data" }
+  ]
+}
