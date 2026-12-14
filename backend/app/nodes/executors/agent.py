@@ -88,6 +88,12 @@ async def converse(
         except LlmError as exc:
             raise NodeError(str(exc)) from exc
         if not reply.tool_calls or step == max_steps:
+            if schemas and step == max_steps and not reply.text.strip():
+                ctx.log(
+                    f"The model used all {max_steps} rounds of tool calls and then gave no "
+                    "answer. Check what the tool calls returned, or allow more rounds.",
+                    "warning",
+                )
             return NodeResult(reply.text)
         if reply.text:
             ctx.token("\n\n")  # keep text from before and after the tool calls apart

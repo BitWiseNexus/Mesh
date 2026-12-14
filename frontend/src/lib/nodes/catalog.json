@@ -1447,7 +1447,7 @@
       "label": "Output",
       "description": "Show the result in the run panel.",
       "refPrefix": "result",
-      "outputHint": "The value it displays (its input)",
+      "outputHint": "The value it displays",
       "inputs": [
         {
           "id": "in",
@@ -1455,8 +1455,21 @@
         }
       ],
       "outputs": [],
-      "defaultData": {},
-      "fields": [],
+      "defaultData": {
+        "value": ""
+      },
+      "fields": [
+        {
+          "key": "value",
+          "label": "What to show",
+          "kind": "textarea",
+          "help": "Leave empty to show what this node receives. After a Loop that is the last thing that came back — to show an earlier step instead, refer to it here.",
+          "placeholder": "{{input}}",
+          "required": false,
+          "templated": true,
+          "rows": 3
+        }
+      ],
       "comingSoon": false
     }
   ]

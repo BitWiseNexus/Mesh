@@ -138,6 +138,140 @@ def test_provider_errors_become_readable(monkeypatch: pytest.MonkeyPatch) -> Non
             collect(model)
 
 
+def _mid_stream(exc: Exception) -> Exception:
+    """`exc` as LiteLLM reports it when it happens while the reply is being read."""
+    return REAL_LITELLM.exceptions.MidStreamFallbackError(
+        message=str(exc), model="gemini-3.8-flash", llm_provider="gemini", original_exception=exc
+    )
+
+
+#: What Gemini sends when it's busy, as LiteLLM passes it on.
+OVERLOADED = (
+    'litellm.ServiceUnavailableError: Vertex_ai_betaException - b\'{\\n  "error": {\\n    '
+    '"code": 503,\\n    "message": "This model is currently experiencing high demand.",\\n'
+    '    "status": "UNAVAILABLE"\\n  }\\n}\\n\''
+)
+
+
+def test_errors_while_streaming_are_explained_like_the_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    errors = REAL_LITELLM.exceptions
+    monkeypatch.setenv("GEMINI_API_KEY", "key")
+    monkeypatch.setattr(llm, "RETRY_DELAYS_SECONDS", ())
+    cases = [
+        (errors.RateLimitError("quota", "gemini", "gemini-3.8-flash"), "Gemini is rate-limiting"),
+        (errors.AuthenticationError("bad", "gemini", "gemini-3.8-flash"), "no valid API key"),
+        (
+            errors.ServiceUnavailableError(OVERLOADED, "gemini", "gemini-3.8-flash"),
+            "Google Gemini is overloaded or temporarily unavailable. Try again in a moment.",
+        ),
+        # Anything else: the provider's own words, not LiteLLM's wrapping.
+        (
+            errors.BadRequestError(OVERLOADED, "gemini-3.8-flash", "gemini"),
+            "^Google Gemini returned an error: This model is currently experiencing high demand.$",
+        ),
+    ]
+    for exc, message in cases:
+
+        async def acompletion(exc=exc, **kwargs):
+            async def chunks():
+                raise _mid_stream(exc)
+                yield  # pragma: no cover — makes this a generator
+
+            return chunks()
+
+        monkeypatch.setattr(llm, "_load_litellm", lambda fake=acompletion: _fake_litellm(fake))
+        with pytest.raises(LlmError, match=message):
+            collect("gemini-3.8-flash")
+
+
+class TestAskingAgain:
+    """An overloaded or unreachable provider is asked again — until part of a reply has arrived."""
+
+    @pytest.fixture(autouse=True)
+    def no_waiting(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(llm, "RETRY_DELAYS_SECONDS", (0, 0))
+        monkeypatch.setenv("GEMINI_API_KEY", "key")
+
+    def provider(self, monkeypatch: pytest.MonkeyPatch, *replies) -> list[dict]:
+        """A provider answering each call with the next of `replies`: a list of chunks (an
+        exception among them is raised there) or an exception raised by the call itself."""
+        calls: list[dict] = []
+
+        async def acompletion(**kwargs):
+            reply = replies[min(len(calls), len(replies) - 1)]
+            calls.append(kwargs)
+            if isinstance(reply, Exception):
+                raise reply
+
+            async def chunks():
+                for item in reply:
+                    if isinstance(item, Exception):
+                        raise item
+                    yield item
+
+            return chunks()
+
+        monkeypatch.setattr(llm, "_load_litellm", lambda: _fake_litellm(acompletion))
+        return calls
+
+    def busy(self) -> Exception:
+        errors = REAL_LITELLM.exceptions
+        return errors.ServiceUnavailableError(OVERLOADED, "gemini", "gemini-3.8-flash")
+
+    def test_a_busy_provider_is_asked_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = self.provider(
+            monkeypatch, [_mid_stream(self.busy())], self.busy(), [chunk("Hi"), chunk(" there")]
+        )
+        assert collect("gemini-3.8-flash") == ["Hi", " there"]
+        assert len(calls) == 3
+
+    def test_it_gives_up_after_the_last_wait(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        calls = self.provider(monkeypatch, [_mid_stream(self.busy())])
+        with pytest.raises(LlmError, match="overloaded or temporarily unavailable"):
+            collect("gemini-3.8-flash")
+        assert len(calls) == 3
+
+    def test_not_once_text_has_arrived(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # The caller has shown "Hi" already; a second reply would follow it on the screen.
+        calls = self.provider(monkeypatch, [chunk("Hi"), _mid_stream(self.busy())], [chunk("Hi")])
+        chunks: list[str] = []
+        with pytest.raises(LlmError, match="overloaded"):
+            asyncio.run(
+                complete(
+                    "gemini-3.8-flash", [{"role": "user", "content": "x"}], on_text=chunks.append
+                )
+            )
+        assert chunks == ["Hi"] and len(calls) == 1
+
+    def test_not_once_a_tool_call_has_arrived(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        part = chunk(tool_calls=[call_part(0, "c1", "web_search", "{")])
+        calls = self.provider(monkeypatch, [part, _mid_stream(self.busy())])
+        with pytest.raises(LlmError, match="overloaded"):
+            collect("gemini-3.8-flash")
+        assert len(calls) == 1
+
+    def test_not_for_what_waiting_cannot_fix(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        errors = REAL_LITELLM.exceptions
+        for exc, message in [
+            (errors.RateLimitError("quota", "gemini", "gemini-3.8-flash"), "rate-limiting"),
+            (errors.Timeout("slow", "gemini-3.8-flash", "gemini"), "didn't answer in time"),
+            (errors.AuthenticationError("bad", "gemini", "gemini-3.8-flash"), "no valid API key"),
+        ]:
+            calls = self.provider(monkeypatch, [_mid_stream(exc)])
+            with pytest.raises(LlmError, match=message):
+                collect("gemini-3.8-flash")
+            assert len(calls) == 1
+
+    def test_an_unreachable_provider_is_asked_again(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        errors = REAL_LITELLM.exceptions
+        down = errors.APIConnectionError("connection reset", "gemini", "gemini-3.8-flash")
+        calls = self.provider(monkeypatch, down, [chunk("Hi")])
+        assert collect("gemini-3.8-flash") == ["Hi"]
+        assert len(calls) == 2
+
+
 def test_assembles_streamed_tool_calls_and_passes_the_callers_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

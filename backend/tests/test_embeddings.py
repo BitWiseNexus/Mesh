@@ -100,6 +100,35 @@ def test_provider_failures_and_bad_answers_become_messages(monkeypatch: pytest.M
         run("text-embedding-3-small", ["a"], api_key="sk")
 
 
+def test_a_busy_provider_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    errors = __import__("litellm").exceptions
+    monkeypatch.setattr("app.llm.RETRY_DELAYS_SECONDS", (0, 0))
+
+    class Busy(FakeLiteLLM):
+        def __init__(self, times: int) -> None:
+            super().__init__()
+            self.times = times
+
+        async def aembedding(self, **kwargs: Any) -> Any:
+            self.error = (
+                errors.ServiceUnavailableError("busy", "openai", "x")
+                if len(self.calls) < self.times
+                else None
+            )
+            return await super().aembedding(**kwargs)
+
+    busy = Busy(times=2)
+    monkeypatch.setattr(embeddings, "_load_litellm", lambda: busy)
+    assert len(run("text-embedding-3-small", ["a"], api_key="sk")) == 1
+    assert len(busy.calls) == 3
+
+    busy = Busy(times=3)  # still busy after the last wait
+    monkeypatch.setattr(embeddings, "_load_litellm", lambda: busy)
+    with pytest.raises(LlmError, match="OpenAI is overloaded or temporarily unavailable"):
+        run("text-embedding-3-small", ["a"], api_key="sk")
+    assert len(busy.calls) == 3
+
+
 def test_the_mock_model_is_refused_in_production(monkeypatch: pytest.MonkeyPatch) -> None:
     production = Settings(environment="production", use_firebase_emulators=False)
     monkeypatch.setattr(embeddings, "get_settings", lambda: production)

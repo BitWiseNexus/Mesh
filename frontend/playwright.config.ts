@@ -82,6 +82,14 @@ export default defineConfig({
             RESEND_API_KEY: "",
             SLACK_BOT_TOKEN: "",
             TELEGRAM_BOT_TOKEN: "",
+            // Nor call (and pay) a model provider: the tests count on the mock models being
+            // the default, which they are only while the server has no key.
+            OPENAI_API_KEY: "",
+            ANTHROPIC_API_KEY: "",
+            ANTHROPIC_AUTH_TOKEN: "",
+            GEMINI_API_KEY: "",
+            GOOGLE_API_KEY: "",
+            TAVILY_API_KEY: "",
           }
         : undefined,
     },

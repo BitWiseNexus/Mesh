@@ -38,7 +38,7 @@
       "ref": "critic",
       "data": {
         "label": "Critic",
-        "system_prompt": "You are a demanding editor. Judge the draft against the brief.\n\nIf it is ready to publish, reply with the single word APPROVED on the first line, then the final text.\n\nIf it is not, reply with the draft, then a numbered list of the specific changes to make. In that case never use the word from the rule above.",
+        "system_prompt": "You are a demanding editor. Judge the draft against the brief.\n\nIf it is ready to publish, reply with the single word APPROVED and nothing else.\n\nIf it is not, reply with the draft, then a numbered list of the specific changes to make. In that case never use the word from the rule above.",
         "prompt": "Brief:\n{{brief.output}}\n\nDraft:\n{{input}}",
         "temperature": 0.2
       },
@@ -48,7 +48,7 @@
       "id": "node_result",
       "type": "output_display",
       "ref": "final_text",
-      "data": { "label": "Final text" },
+      "data": { "label": "Final text", "value": "{{writer.output}}" },
       "position": { "x": 800, "y": 180 }
     }
   ],

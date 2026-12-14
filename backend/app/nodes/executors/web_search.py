@@ -79,8 +79,12 @@ async def duckduckgo(query: str, count: int) -> list[dict[str, Any]]:
             DDGS(timeout=TIMEOUT_SECONDS).text, query, max_results=count
         )
     except Exception as exc:  # ddgs raises its own exceptions for rate limits and timeouts
+        if "no results found" in str(exc).lower():
+            return []  # how ddgs says "nothing": not a failure, the agent can try other words
         raise NodeError(f"DuckDuckGo search failed: {exc}") from exc
     return [
         {"title": r.get("title", ""), "url": r.get("href", ""), "snippet": r.get("body", "")}
         for r in results[:count]
+        # Sponsored entries come with a redirect path instead of an address: nothing to open.
+        if str(r.get("href", "")).startswith(("http://", "https://"))
     ]

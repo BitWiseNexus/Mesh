@@ -10,7 +10,7 @@ queries embedded the same way.
     vectors = await embed("text-embedding-3-small", ["chunk one", "chunk two"], api_key=key)
 
 Vectors are L2-normalised (Gemini's shortened vectors aren't); failures raise LlmError with a
-message meant for the user.
+message meant for the user, after asking an overloaded provider again (as for chat).
 """
 
 import asyncio
@@ -21,8 +21,9 @@ import re
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from app import llm
 from app.core.config import get_settings
-from app.llm import _PROVIDERS, LlmError, _describe, _load_litellm
+from app.llm import _PROVIDERS, LlmError, _describe, _load_litellm, _transient
 
 DIMENSIONS = 768
 #: Texts per embedding request.
@@ -129,15 +130,19 @@ async def embed(
     vectors: list[list[float]] = []
     for start in range(0, len(texts), BATCH_SIZE):
         batch = texts[start : start + BATCH_SIZE]
-        try:
-            response: Any = await litellm.aembedding(
-                model=model.litellm_model,
-                input=batch,
-                timeout=get_settings().llm_timeout_seconds,
-                **options,
-            )
-        except Exception as exc:  # provider boundary: every failure becomes a user-facing message
-            raise LlmError(_describe(exc, model.litellm_model, litellm)) from exc
+        for delay in (*llm.RETRY_DELAYS_SECONDS, None):
+            try:
+                response: Any = await litellm.aembedding(
+                    model=model.litellm_model,
+                    input=batch,
+                    timeout=get_settings().llm_timeout_seconds,
+                    **options,
+                )
+                break
+            except Exception as exc:  # provider boundary: failures become user-facing messages
+                if delay is None or not _transient(exc, litellm):
+                    raise LlmError(_describe(exc, model.litellm_model, litellm)) from exc
+                await asyncio.sleep(delay)
         data = sorted(response.data, key=lambda d: d["index"])
         if len(data) != len(batch) or any(len(d["embedding"]) != DIMENSIONS for d in data):
             raise LlmError(f"{name} returned unexpected embeddings.")

@@ -141,6 +141,15 @@ def test_the_loop_ends_when_the_critic_approves() -> None:
     passes = [e["iteration"] for e in events if e["type"] == "node_started" and e.get("iteration")]
     assert max(passes) == 3
     assert "water bottle" in output_of(events, "node_result")
+    # What's shown is the writer's last draft, not the critic's verdict that ended the loop
+    # (with a real model that verdict is the word APPROVED).
+    drafts = [
+        e["output"]
+        for e in events
+        if e["type"] == "node_finished" and e["node_id"] == "node_writer"
+    ]
+    assert output_of(events, "node_result") == drafts[-1]
+    assert output_of(events, "node_result") != output_of(events, "node_loop")
 
 
 def test_triage_routes_by_the_classifiers_word(monkeypatch: pytest.MonkeyPatch) -> None:

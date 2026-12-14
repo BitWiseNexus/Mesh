@@ -90,7 +90,9 @@ production.
 
 **If / Else** continues on True or False (text is compared ignoring case); **Loop** repeats the
 nodes on its Loop output until "Max iterations" or until the result contains a stop text, then
-continues on Done. **Run history** (toolbar) lists a flow's past runs and replays any of them on
+continues on Done. An **Output** shows what it receives, or whatever you put in "What to show" —
+for example `{{writer.output}}` after a loop, whose own result is the last thing that came back.
+**Run history** (toolbar) lists a flow's past runs and replays any of them on
 the canvas.
 
 ### Approvals

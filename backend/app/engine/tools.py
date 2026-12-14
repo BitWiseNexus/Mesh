@@ -173,7 +173,24 @@ def _encode(value: Any) -> str:
     text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
     if len(text) > RESULT_MAX_CHARS:
         text = text[:RESULT_MAX_CHARS] + f"\n[… cut after {RESULT_MAX_CHARS} characters]"
-    return text
+    # Said in words: a model can't tell an empty result from a missing one (and some providers
+    # refuse empty tool messages).
+    return text or "(empty result)"
+
+
+def _missing_arguments(tool: AgentTool, arguments: dict[str, Any]) -> str | None:
+    """What to tell the model when a call leaves out an argument the tool needs. Models invent
+    names (`queries` for `query`) and repeat the call unchanged unless told what is expected.
+    Arguments the tool doesn't know are otherwise ignored."""
+    missing = [n for n in tool.parameters.get("required") or [] if n not in arguments]
+    if not missing:
+        return None
+    known = list(tool.parameters.get("properties") or {})
+    unknown = [n for n in arguments if n not in known]
+    message = f"Missing argument{'s' if len(missing) > 1 else ''}: {', '.join(missing)}."
+    if unknown:
+        message += f" This tool doesn't take: {', '.join(unknown)}."
+    return f"{message} Its arguments are: {', '.join(known)}."
 
 
 async def call_tool(
@@ -196,7 +213,9 @@ async def call_tool(
         arguments = None
         problem = f"Invalid arguments ({exc})"
     else:
-        problem = None if found else f"There is no tool called “{name}”"
+        problem = (
+            _missing_arguments(found, arguments) if found else f"There is no tool called “{name}”"
+        )
 
     ctx.emit(
         events.tool_call(

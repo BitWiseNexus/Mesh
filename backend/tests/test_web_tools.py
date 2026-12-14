@@ -115,7 +115,10 @@ class TestWebSearch:
 
             def text(self, query: str, max_results: int) -> list[dict]:
                 calls.append((query, max_results))
-                return [{"title": "D", "href": "https://d", "body": "B"}]
+                return [
+                    {"title": "Ad", "href": "/go/v1/AbFRAYCx", "body": "Sponsored"},  # dropped
+                    {"title": "D", "href": "https://d", "body": "B"},
+                ]
 
         monkeypatch.setattr("ddgs.DDGS", FakeDDGS)
         result, out = run_tool(node("s", "tool_web_search", max_results=2), {"query": "ducks"})
@@ -134,6 +137,22 @@ class TestWebSearch:
         monkeypatch.setattr("ddgs.DDGS", Broken)
         with pytest.raises(NodeError, match="DuckDuckGo search failed: Ratelimit"):
             run_tool(node("s", "tool_web_search", provider="duckduckgo"), {"query": "q"})
+
+    def test_a_duckduckgo_search_without_hits_is_an_empty_result(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from ddgs.exceptions import DDGSException
+
+        class Nothing:
+            def __init__(self, timeout: int) -> None:
+                pass
+
+            def text(self, query: str, max_results: int) -> list[dict]:
+                raise DDGSException("No results found.")
+
+        monkeypatch.setattr("ddgs.DDGS", Nothing)
+        result, _ = run_tool(node("s", "tool_web_search", provider="duckduckgo"), {"query": "q"})
+        assert result.output == []
 
     def test_empty_queries_are_refused(self) -> None:
         with pytest.raises(NodeError, match="query is empty"):

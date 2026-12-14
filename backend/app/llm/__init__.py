@@ -14,7 +14,8 @@
 - Mock models (no provider; disabled when ENVIRONMENT=production), for trying flows without keys
   and for tests: `mock/echo` streams the last user message back word by word; `mock/tools` calls
   every tool it's offered once (each argument = the user message), then reports the results.
-- Failures raise `LlmError` with a message meant for the user.
+- Failures raise `LlmError` with a message meant for the user. A provider that is overloaded or
+  unreachable is asked again (`RETRY_DELAYS_SECONDS`) as long as nothing of the reply has arrived.
 
 LiteLLM takes seconds to import, so it's imported on first use (and warmed up at startup, see
 `warm_up`), with its bundled model list instead of fetching one from the internet.
@@ -23,6 +24,7 @@ LiteLLM takes seconds to import, so it's imported on first use (and warmed up at
 import asyncio
 import json
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import ModuleType
@@ -36,6 +38,8 @@ Tool = dict[str, Any]
 MOCK_PREFIX = "mock/"
 MOCK_MODELS = ("mock/echo", "mock/tools")
 MOCK_WORD_DELAY_SECONDS = 0.03
+#: Waits before asking again when a provider is overloaded or can't be reached.
+RETRY_DELAYS_SECONDS: tuple[float, ...] = (1.0, 4.0)
 
 _PREFIXES = {
     "gpt-": "openai",
@@ -170,30 +174,37 @@ async def complete(
         options["api_key"] = api_key
     result = ChatResult()
     calls: dict[int, dict[str, str]] = {}
-    try:
-        response: Any = await litellm.acompletion(
-            model=qualified,
-            messages=messages,
-            temperature=temperature,
-            stream=True,
-            timeout=get_settings().llm_timeout_seconds,
-            **options,
-        )
-        async for chunk in response:
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            if text := delta.content:
-                result.text += text
-                emit(text)
-            for part in getattr(delta, "tool_calls", None) or []:
-                call = calls.setdefault(part.index or 0, {"id": "", "name": "", "arguments": ""})
-                call["id"] = call["id"] or (part.id or "")
-                if part.function is not None:
-                    call["name"] += part.function.name or ""
-                    call["arguments"] += part.function.arguments or ""
-    except Exception as exc:  # provider boundary: every failure becomes a user-facing message
-        raise LlmError(_describe(exc, qualified, litellm)) from exc
+    for delay in (*RETRY_DELAYS_SECONDS, None):
+        try:
+            response: Any = await litellm.acompletion(
+                model=qualified,
+                messages=messages,
+                temperature=temperature,
+                stream=True,
+                timeout=get_settings().llm_timeout_seconds,
+                **options,
+            )
+            async for chunk in response:
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if text := delta.content:
+                    result.text += text
+                    emit(text)
+                for part in getattr(delta, "tool_calls", None) or []:
+                    call = calls.setdefault(
+                        part.index or 0, {"id": "", "name": "", "arguments": ""}
+                    )
+                    call["id"] = call["id"] or (part.id or "")
+                    if part.function is not None:
+                        call["name"] += part.function.name or ""
+                        call["arguments"] += part.function.arguments or ""
+            break
+        except Exception as exc:  # provider boundary: every failure becomes a user-facing message
+            # Asking again is only safe while the caller has seen nothing of this reply.
+            if delay is None or result.text or calls or not _transient(exc, litellm):
+                raise LlmError(_describe(exc, qualified, litellm)) from exc
+            await asyncio.sleep(delay)
     result.tool_calls = [
         ToolCall(c["id"] or f"call_{i}", c["name"], c["arguments"])
         for i, c in sorted(calls.items())
@@ -201,11 +212,47 @@ async def complete(
     return result
 
 
+def _cause(exc: Exception) -> Exception:
+    """The provider's own error: LiteLLM wraps what goes wrong while a reply is streaming (which,
+    for Gemini, is every error) in a MidStreamFallbackError."""
+    for _ in range(5):
+        inner = getattr(exc, "original_exception", None)
+        if not isinstance(inner, Exception):
+            break
+        exc = inner
+    return exc
+
+
+def _transient(exc: Exception, litellm: ModuleType) -> bool:
+    """Overloaded, a server error or unreachable — worth asking again. Not rate limits (a used-up
+    quota stays used up) and not timeouts (the wait was long already)."""
+    errors = litellm.exceptions
+    cause = _cause(exc)
+    if isinstance(cause, errors.RateLimitError | errors.Timeout):
+        return False
+    return isinstance(
+        cause,
+        errors.ServiceUnavailableError | errors.InternalServerError | errors.APIConnectionError,
+    )
+
+
+#: The provider's own words inside LiteLLM's text (a JSON error body, sometimes as a bytes repr).
+_PROVIDER_MESSAGE = re.compile(r'"message":\s*"((?:[^"\\]|\\.)*)"')
+
+
+def _detail(exc: Exception) -> str:
+    text = str(exc)
+    if found := _PROVIDER_MESSAGE.search(text):
+        return found.group(1)[:300]
+    return text.split("\n", 1)[0][:300]
+
+
 def _describe(exc: Exception, model: str, litellm: ModuleType) -> str:
     provider = model.split("/", 1)[0] if "/" in model else ""
     name, env, _ = _PROVIDERS.get(provider, (provider or "the provider", "its API key", ()))
     errors = litellm.exceptions
-    detail = str(exc).split("\n", 1)[0][:300]
+    exc = _cause(exc)
+    detail = _detail(exc)
     if isinstance(exc, errors.AuthenticationError):
         return (
             f"{name} rejected the request: no valid API key. Check the key under API keys or "
@@ -224,6 +271,8 @@ def _describe(exc: Exception, model: str, litellm: ModuleType) -> str:
         )
     if isinstance(exc, errors.APIConnectionError):
         return f"Couldn't reach {name}: {detail}"
+    if isinstance(exc, errors.ServiceUnavailableError | errors.InternalServerError):
+        return f"{name} is overloaded or temporarily unavailable. Try again in a moment."
     return f"{name} returned an error: {detail}"
 
 

@@ -81,6 +81,28 @@ def test_not_runnable_nodes_and_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not_runnable_issues(compile_flow(starter)) == []
 
 
+def test_output_shows_its_input_or_what_it_is_told_to() -> None:
+    def shown(**data) -> object:
+        plan = compile_flow(
+            flow(
+                [node("t", "trigger_manual", "trigger"), node("o", "output_display", **data)],
+                [edge("t", "o")],
+            )
+        )
+        ctx = RunContext(plan, run_id="r", input=None, sink=lambda _: None)
+        ctx.outputs["t"] = {"name": "Ada", "tags": ["a", "b"]}
+        ctx.delivered["o"] = [PlanEdge("e", "t", "out", "o", "in")]
+        return asyncio.run(get_executor(NodeType.OUTPUT_DISPLAY)(ctx.node("o"))).output
+
+    received = {"name": "Ada", "tags": ["a", "b"]}
+    assert shown() == received  # flows saved before the setting existed
+    assert shown(value="") == received
+    assert shown(value="  \n") == received
+    assert shown(value=" {{trigger.output}} ") == received  # one reference: the value itself
+    assert shown(value="{{input.tags}}") == ["a", "b"]
+    assert shown(value="Hello {{input.name}}!") == "Hello Ada!"
+
+
 def _run_agent(input: str, **data) -> tuple[NodeResult, list[dict]]:
     events: list[dict] = []
     plan = compile_flow(

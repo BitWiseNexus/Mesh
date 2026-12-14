@@ -11,6 +11,21 @@ from fastapi.testclient import TestClient
 # point at (the dev emulator by default). Tests call `Scheduler.tick` themselves.
 os.environ["SCHEDULER_ENABLED"] = "false"
 
+# No real accounts either, whatever backend/.env holds: no test may call (or be billed by) a model
+# provider or send a message, and model defaults depend on which keys the server has.
+for _name in (
+    "OPENAI_API_KEY",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+    "TAVILY_API_KEY",
+    "RESEND_API_KEY",
+    "SLACK_BOT_TOKEN",
+    "TELEGRAM_BOT_TOKEN",
+):
+    os.environ[_name] = ""
+
 # Emulator tests run only against emulators named explicitly in the environment, as
 # `firebase emulators:exec` does (`npm run test:backend`, CI). Never against the `npm run dev` ones
 # by default: the API tests wipe Firestore between tests, which would delete the developer's flows.

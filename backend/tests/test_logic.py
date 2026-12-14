@@ -229,6 +229,35 @@ class TestLoop:
         messages = [e["message"] for e in events if e["type"] == "log" and e["node_id"] == "l"]
         assert "The loop body didn't come back, so the loop ends here (Done is skipped)" in messages
 
+    def test_the_output_can_show_an_earlier_step_instead_of_what_came_back_last(self) -> None:
+        # writer → critic → loop: the critic's verdict ("go!!") ends the loop and is what Done
+        # delivers; the text worth showing is the writer's.
+        f = flow(
+            [
+                node("t", "trigger_manual", input="go"),
+                node("l", "logic_loop", max_iterations=3, until="!!"),
+                node("w", "agent_node", "writer"),
+                node("c", "agent_node", "critic"),
+                node("plain", "output_display"),
+                node("text", "output_display", value="{{writer.output}}"),
+                node("mixed", "output_display", value="Final: {{writer.output}} ({{input}})"),
+            ],
+            [
+                edge("t", "l"),
+                edge("l", "w", "loop"),
+                edge("w", "c"),
+                edge("c", "l"),
+                edge("l", "plain", "done"),
+                edge("l", "text", "done"),
+                edge("l", "mixed", "done"),
+            ],
+        )
+        outcome, _ = run(f, executors=AGENT)
+        assert outcome.status == "succeeded"
+        assert outcome.outputs["plain"] == "go!!"
+        assert outcome.outputs["text"] == "go!"
+        assert outcome.outputs["mixed"] == "Final: go! (go!!)"
+
     def test_a_loop_without_a_way_back_runs_its_body_once(self) -> None:
         f = flow(
             [

@@ -20,7 +20,7 @@
       "ref": "draft",
       "data": {
         "label": "Draft writer",
-        "system_prompt": "You draft customer emails for a person to review before they go out. Be warm, clear and brief. Reply with the email body only: no subject line, no notes to the reviewer.",
+        "system_prompt": "You draft customer emails for a person to review before they go out. Be warm, clear and brief. Reply with the email body only: no subject line, no notes to the reviewer, and no placeholders such as [Name] — when you don't know a name, write the email without one.",
         "prompt": "{{input}}",
         "temperature": 0.5
       },

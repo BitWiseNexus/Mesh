@@ -149,6 +149,41 @@ class TestCallTool:
         assert out[-1]["type"] == "tool_result" and out[-1]["status"] == "failed"
         assert out[-1]["error"].startswith(error) and "output" not in out[-1]
 
+    def test_a_call_without_a_needed_argument_is_sent_back_with_what_is_expected(self) -> None:
+        ran: list[Any] = []
+
+        async def search(ctx: NodeContext) -> NodeResult:
+            ran.append(ctx.input)
+            return NodeResult("")
+
+        def call(arguments: str, *required: str) -> tuple[str, list[dict]]:
+            out: list[dict] = []
+            schema = {
+                "type": "object",
+                "properties": {name: {"type": "string"} for name in ("query", "site")},
+                "required": list(required),
+            }
+            tools = _tool(search, schema)
+            return asyncio.run(call_tool(_ctx(out), tools, "c1", "x", arguments)), out
+
+        # A model's guess at the name (seen with a real model, five times in a row).
+        text, out = call('{"queries": ["cats", "dogs"]}', "query")
+        assert json.loads(text) == {
+            "error": "Missing argument: query. This tool doesn't take: queries. "
+            "Its arguments are: query, site."
+        }
+        assert out[-1]["status"] == "failed" and ran == []
+        text, _ = call("{}", "query", "site")
+        assert json.loads(text)["error"] == (
+            "Missing arguments: query, site. Its arguments are: query, site."
+        )
+
+        # Everything needed is there: extras are ignored, optional ones can be left out.
+        text, out = call('{"query": "cats", "limit": 3}', "query")
+        assert out[-1]["status"] == "succeeded" and ran == [{"query": "cats", "limit": 3}]
+        # An empty result is said in words; the event keeps what the tool returned.
+        assert text == "(empty result)" and out[-1]["output"] == ""
+
     def test_timeout(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from app.core.config import Settings
 
@@ -255,6 +290,27 @@ def test_tool_rounds_are_capped_then_the_agent_must_answer(
     assert rounds == [None, None, "none"]
     assert outcome.outputs["a"] == "final answer"
     assert sum(e["type"] == "tool_call" for e in out) == 2
+
+
+def test_running_out_of_tool_rounds_without_an_answer_is_pointed_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.llm import ChatResult, ToolCall
+
+    async def never_answers(model, messages, *, tools, tool_choice, on_text, **kw):
+        if tools is None:
+            return ChatResult("worked")
+        if tool_choice == "none":
+            return ChatResult("")  # seen with a real model after five failed calls
+        return ChatResult(tool_calls=[ToolCall("c", "writer", '{"input": "x"}')])
+
+    monkeypatch.setattr("app.nodes.executors.agent.complete", never_answers)
+    plan = plan_with_tools(node("w", "agent_node", "writer", model="mock/echo"), max_tool_steps=2)
+    outcome, out = run_plan(plan)
+    assert outcome.status == "succeeded" and outcome.outputs["a"] == ""
+    [warning] = [e for e in out if e["type"] == "log" and e["level"] == "warning"]
+    assert warning["node_id"] == "a"
+    assert warning["message"].startswith("The model used all 2 rounds of tool calls and then gave")
 
 
 def test_calls_get_ids_that_are_unique_in_the_run(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -21,7 +21,7 @@
       "ref": "support_agent",
       "data": {
         "label": "Support agent",
-        "system_prompt": "You are a support agent for an online shop. Reply to the customer's message in a friendly, practical way, in under 120 words. Use their name if you have it. If you can't solve it yourself, say what will happen next.",
+        "system_prompt": "You are a support agent for an online shop. Reply to the customer's message in a friendly, practical way, in under 120 words. Use their name if you have it. Don't promise refunds, replacements or anything else you can't be sure the shop offers: say that the team will look into it and what happens next.",
         "prompt": "Customer name: {{input.body.name}}\nMessage: {{input.body.message}}",
         "temperature": 0.4
       },

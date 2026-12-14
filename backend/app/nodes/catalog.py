@@ -889,12 +889,24 @@ _SPECS: list[NodeSpec] = [
     NodeSpec(
         type=T.OUTPUT_DISPLAY,
         ref_prefix="result",
-        output_hint="The value it displays (its input)",
+        output_hint="The value it displays",
         category=NodeCategory.ACTION,
         inputs=[IN],
         outputs=[],
         label="Output",
         description="Show the result in the run panel.",
+        default_data={"value": ""},
+        fields=[
+            textarea(
+                "value",
+                "What to show",
+                rows=3,
+                templated=True,
+                placeholder="{{input}}",
+                help="Leave empty to show what this node receives. After a Loop that is the last "
+                "thing that came back — to show an earlier step instead, refer to it here.",
+            ),
+        ],
     ),
 ]
 
