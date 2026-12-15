@@ -38,7 +38,9 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
     NEXT_OUTPUT=standalone
 # An argument that wasn't given must be absent, not empty: the app falls back to its default
 # only for values that aren't there.
+# `public` may be missing: git keeps no empty folders, and the last stage copies it.
 RUN for name in $(env | sed -n 's/^\(NEXT_PUBLIC_[A-Z_]*\)=$/\1/p'); do unset "$name"; done \
+    && mkdir -p public \
     && npm run build
 
 
