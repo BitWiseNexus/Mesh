@@ -27,7 +27,7 @@ from app.services.tables import UserTables
 class NodesNotRunnableError(ApiError):
     status_code = 422
     code = "nodes_not_runnable"
-    message = "Some nodes in this flow can't run yet."
+    message = "Some nodes in this flow can't run."
 
     def __init__(self, issues: list[FlowIssue]) -> None:
         super().__init__(issues=[i.model_dump(exclude_none=True) for i in issues])

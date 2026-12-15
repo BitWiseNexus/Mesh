@@ -323,6 +323,7 @@ function OutputTab({ onAnswer }: { onAnswer: AnswerApproval }) {
   const order = useRunStore((s) => s.order);
   const nodes = useRunStore((s) => s.nodes);
   const error = useRunStore((s) => s.error);
+  const errorDetails = useRunStore((s) => s.errorDetails);
   const calls = useRunStore((s) => s.calls);
   const callsTruncated = useRunStore((s) => s.callsTruncated);
   const info = useNodeInfo();
@@ -354,9 +355,16 @@ function OutputTab({ onAnswer }: { onAnswer: AnswerApproval }) {
         </p>
       )}
       {error && (
-        <p role="alert" id="run-error" className="mt-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-          {error}
-        </p>
+        <div role="alert" id="run-error" className="mt-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+          <p>{error}</p>
+          {errorDetails.length > 0 && (
+            <ul className="mt-1 list-disc space-y-0.5 pl-5">
+              {errorDetails.map((detail) => (
+                <li key={detail}>{detail}</li>
+              ))}
+            </ul>
+          )}
+        </div>
       )}
     </StickToBottom>
   );

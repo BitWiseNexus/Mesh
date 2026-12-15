@@ -3,7 +3,8 @@
 Each attached node becomes one function, named after the node's ref. Calling it runs the node's
 tool executor with `{{input}}` = the arguments the agent passed:
 
-- Built-in tools declare fixed parameters (Web Search: `query`, Web Scraper: `url`).
+- Built-in tools declare fixed parameters (Web Search: `query`, Web Scraper: `url`); Python Code
+  takes them from its code's `main(...)`.
 - Other tools (API Caller, an agent used as a tool) get their parameters from their templated
   fields: every `{{input.<name>}}` becomes a string parameter `<name>`. A bare `{{input}}` with no
   named ones means one parameter, `input`, and `{{input}}` is then that string.
@@ -43,8 +44,9 @@ Schema = dict[str, Any]
 @dataclass(frozen=True)
 class ToolKind:
     run: Executor
-    #: JSON schema of the arguments; None → derived from {{input.<name>}} references.
-    parameters: Schema | None = None
+    #: JSON schema of the arguments — fixed, or worked out from the node; None → derived from
+    #: its {{input.<name>}} references.
+    parameters: Schema | Callable[[PlannedNode], Schema] | None = None
     #: Default description for the model (when the node has no "Description for the agent").
     description: Callable[[PlannedNode], str] | None = None
     #: How the single `input` parameter is described (when `{{input}}` is the whole argument).
@@ -52,6 +54,9 @@ class ToolKind:
     #: An agent used as a tool: one call is a whole conversation, possibly with tool calls of
     #: its own, so it gets the longer `AGENT_TOOL_TIMEOUT_SECONDS`.
     agent: bool = False
+    #: What makes this node unusable as it is configured (None: nothing) — checked before a run
+    #: starts, so the run is refused with the reason instead of failing at the first call.
+    check: Callable[[PlannedNode], str | None] | None = None
 
 
 _TOOL_KINDS: dict[NodeType, ToolKind] = {}
@@ -60,10 +65,11 @@ _TOOL_KINDS: dict[NodeType, ToolKind] = {}
 def tool(
     node_type: NodeType,
     *,
-    parameters: Schema | None = None,
+    parameters: Schema | Callable[[PlannedNode], Schema] | None = None,
     description: Callable[[PlannedNode], str] | None = None,
     input_description: str | None = None,
     agent: bool = False,
+    check: Callable[[PlannedNode], str | None] | None = None,
 ) -> Callable[[Executor], Executor]:
     """Registers the decorated executor as `node_type`'s implementation when used as a tool."""
 
@@ -71,7 +77,12 @@ def tool(
         if node_type in _TOOL_KINDS:
             raise RuntimeError(f"A tool for {node_type} is already registered")
         _TOOL_KINDS[node_type] = ToolKind(
-            fn, parameters, description, input_description or ToolKind.input_description, agent
+            fn,
+            parameters,
+            description,
+            input_description or ToolKind.input_description,
+            agent,
+            check,
         )
         return fn
 
@@ -154,7 +165,9 @@ def agent_tools(plan: ExecutionPlan, agent_id: str) -> list[AgentTool]:
         kind = get_tool_kind(node.type)
         if kind is None:
             raise RuntimeError(f"{node.type} can't be used as a tool")
-        if kind.parameters is not None:
+        if callable(kind.parameters):
+            parameters, bare = kind.parameters(node), False
+        elif kind.parameters is not None:
             parameters, bare = kind.parameters, False
         else:
             parameters, bare = input_parameters(node, kind.input_description)

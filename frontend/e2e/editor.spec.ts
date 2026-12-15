@@ -23,14 +23,14 @@ test("home → sign up → empty dashboard → new flow opens on the starter tem
 
 test("palette searches and won't add 'Soon' nodes", async ({ editor, page }) => {
   await editor.open();
-  await expect(editor.palette.locator("button[draggable=true]")).toHaveCount(19);
-  await expect(editor.palette.getByText("Soon", { exact: true })).toHaveCount(2); // + 2 retired, hidden
+  await expect(editor.palette.locator("button[draggable=true]")).toHaveCount(20);
+  await expect(editor.palette.getByText("Soon", { exact: true })).toHaveCount(1); // + 2 retired, hidden
 
-  await page.getByLabel("Search nodes").fill("python");
-  const soon = editor.paletteItem("Python Code");
+  await page.getByLabel("Search nodes").fill("listener");
+  const soon = editor.paletteItem("Email Listener");
   await expect(soon).toHaveAttribute("aria-disabled", "true");
   await soon.click({ force: true }); // force: Playwright won't click aria-disabled buttons
-  await editor.drop("Python Code", 500, 600, { expectAdded: false });
+  await editor.drop("Email Listener", 500, 600, { expectAdded: false });
   await expect(editor.nodes).toHaveCount(2);
 });
 

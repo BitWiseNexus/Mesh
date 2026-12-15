@@ -72,6 +72,8 @@ export interface RunState {
   runId: string | null;
   phase: RunPhase;
   error: string | null;
+  /** Why a run that never started was refused, one reason per node (shown under `error`). */
+  errorDetails: string[];
   /** Every node that took part: steps, and tools (their latest call, for the canvas). */
   nodes: Record<string, NodeRun>;
   /** The steps, in the order they started. Tools aren't listed: see `calls`. */
@@ -102,6 +104,7 @@ export const IDLE_RUN: RunState = {
   runId: null,
   phase: "idle",
   error: null,
+  errorDetails: [],
   nodes: {},
   order: [],
   calls: {},
@@ -502,6 +505,7 @@ export const useRunStore = create<RunStore>()((set, get) => ({
     set({
       phase: "failed",
       error: message,
+      errorDetails: details,
       log: [...get().log, ...[message, ...details].map((m) => ({ at, level: "error" as const, message: m }))],
     });
   },

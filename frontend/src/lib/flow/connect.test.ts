@@ -40,7 +40,8 @@ const connect = (nodeId: string, handleId: string, handleType: "source" | "targe
 
 describe("pickableTypes", () => {
   it("offers only addable types that fit the dragged handle", () => {
-    expect(ADDABLE_TYPES).not.toContain("tool_python"); // "Soon"
+    expect(ADDABLE_TYPES).not.toContain("trigger_email"); // "Soon"
+    expect(ADDABLE_TYPES).toContain("tool_python");
     expect(ADDABLE_TYPES).toContain("kb_retriever");
     expect(ADDABLE_TYPES).not.toContain("kb_notion"); // retired
     expect(pickableTypes(undefined, nodes)).toEqual(ADDABLE_TYPES);
@@ -60,6 +61,7 @@ describe("pickableTypes", () => {
       "agent_supervisor",
       "tool_web_search",
       "tool_web_scraper",
+      "tool_python",
       "tool_http",
       "kb_retriever",
     ]);

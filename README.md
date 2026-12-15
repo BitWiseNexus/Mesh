@@ -21,6 +21,8 @@ emulators — no Firebase project or keys needed.
 - Python tooling: [uv](https://docs.astral.sh/uv/) (installs Python 3.12 for the backend)
 - Java 21+ (the Firestore and Storage emulators are Java programs)
 - Firebase CLI: `npm install -g firebase-tools`
+- Optional — [Docker](https://docs.docker.com/get-started/get-docker/), running: only the
+  **Python Code** tool needs it (see [Python Code](#python-code))
 
 ## Getting started
 
@@ -78,13 +80,39 @@ production.
 
 Attach nodes to an agent's **Tools** handle and the agent can call them: **Web Search** (Tavily
 with a key, DuckDuckGo without), **Web Scraper** (a page's readable text), **API Caller** (any
-REST endpoint) and **other agents**. A **Supervisor Agent** leads a team: connect worker agents to
+REST endpoint), **Python Code** (a function of your own, [below](#python-code)) and **other
+agents**. A **Supervisor Agent** leads a team: connect worker agents to
 its Tools handle and it splits the task, hands out the parts (in parallel where it can) and
 combines the answers. The run panel shows each tool call under the agent that made it — a
 worker's reply streams there live, with its own tool calls nested inside — and past runs keep
 that view. In an API Caller or sub-agent, `{{input.<name>}}` declares a
 value the agent fills in. Tools that fetch URLs can't reach private or local addresses in
 production.
+
+### Python Code
+
+A **Python Code** node gives an agent a function you write — for exact arithmetic, parsing,
+reshaping data, anything a model shouldn't guess at:
+
+```python
+def main(numbers: list[float], round_to: int = 2) -> dict:
+    """Average a list of numbers."""
+    return {"mean": round(sum(numbers) / len(numbers), round_to)}
+```
+
+The agent calls `main()`: its parameters are the tool's arguments (typed by their annotations;
+ones with a default are optional), its docstring tells the agent when to use it, and what it
+returns is the result. `print()` output goes to the run's log, and an error comes back with its
+line number. A flow whose code has a syntax error or no `main` is refused before it starts.
+
+Every call runs in a throwaway Docker container on the server: no network, a read-only file
+system (64 MB of scratch space in `/tmp`), an unprivileged user, capped memory, CPU and
+processes, and a time limit. Nothing persists between calls, and only Python's standard library
+is available. So the backend needs Docker running (`docker pull python:3.12-alpine` once saves
+the first call the download) — which rules out hosts that can't start containers, such as Cloud
+Run; there, set `PYTHON_SANDBOX=off` and Python Code nodes say they can't run. To offer packages,
+point `PYTHON_SANDBOX_IMAGE` at an image of your own built on a Python one. The settings are in
+`backend/.env.example`.
 
 ### Logic and history
 
@@ -149,7 +177,8 @@ caught up later.
 
 ```bash
 # Backend: lint, then all tests inside throwaway Auth + Firestore emulators on separate ports
-# (plain `uv run pytest` skips the emulator tests — they wipe Firestore between tests)
+# (plain `uv run pytest` skips the emulator tests — they wipe Firestore between tests).
+# The tests that run real Python sandboxes are skipped when Docker isn't running.
 cd backend && uv run ruff check . && cd .. && npm run test:backend
 
 # Frontend: lint, types, unit tests

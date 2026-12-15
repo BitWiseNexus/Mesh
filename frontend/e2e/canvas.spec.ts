@@ -187,6 +187,7 @@ test("drop a connection on empty canvas to add a connected node", async ({ edito
     /^Supervisor Agent/,
     /^Web Search/,
     /^Web Scraper/,
+    /^Python Code/,
     /^API Caller/,
     /^Retriever/,
   ]);

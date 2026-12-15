@@ -58,6 +58,16 @@ def requires_emulator(url: str, name: str) -> pytest.MarkDecorator:
     )
 
 
+def _requires_docker() -> pytest.MarkDecorator:
+    """Skips tests that start real sandbox containers where no Docker daemon answers — unless
+    REQUIRE_DOCKER=1 (CI), where they run and fail loudly instead."""
+    from app.sandbox import docker_available
+
+    skip = not os.environ.get("REQUIRE_DOCKER") and not docker_available()
+    return pytest.mark.skipif(skip, reason="needs a running Docker daemon")
+
+
+requires_docker = _requires_docker()
 requires_auth_emulator = requires_emulator(AUTH_EMULATOR, "Firebase Auth")
 requires_firestore_emulator = requires_emulator(FIRESTORE_EMULATOR, "Firestore")
 requires_storage_emulator = requires_emulator(STORAGE_EMULATOR, "Storage")

@@ -89,8 +89,9 @@ def runnable_types() -> frozenset[NodeType]:
 
 
 def not_runnable_issues(plan: ExecutionPlan) -> list[FlowIssue]:
-    """Nodes of `plan` this server can't execute yet: step types without an executor, and tool
-    nodes whose type has no tool implementation. Empty when the run can start."""
+    """Nodes of `plan` this server can't execute: step types without an executor, tool nodes
+    whose type has no tool implementation, and tools that can't work as they are configured (a
+    Python Code node whose code doesn't parse). Empty when the run can start."""
     issues: list[FlowIssue] = []
     for node in plan.nodes.values():
         spec = get_spec(node.type)
@@ -98,7 +99,8 @@ def not_runnable_issues(plan: ExecutionPlan) -> list[FlowIssue]:
         if node.role == "tool":
             from app.engine.tools import get_tool_kind  # tools builds on this module
 
-            if get_tool_kind(node.type) is None:
+            kind = get_tool_kind(node.type)
+            if kind is None:
                 issues.append(
                     FlowIssue(
                         id=f"not-runnable:{node.id}",
@@ -106,6 +108,15 @@ def not_runnable_issues(plan: ExecutionPlan) -> list[FlowIssue]:
                         node_id=node.id,
                         message=f"{name}: {spec.label} nodes can't be used as tools yet — "
                         "this arrives in a later update",
+                    )
+                )
+            elif kind.check is not None and (problem := kind.check(node)):
+                issues.append(
+                    FlowIssue(
+                        id=f"not-runnable:{node.id}",
+                        severity="error",
+                        node_id=node.id,
+                        message=f"{name}: {problem}",
                     )
                 )
         elif get_executor(node.type) is None:

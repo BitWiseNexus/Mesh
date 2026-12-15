@@ -252,6 +252,12 @@ def action(**kw: Any) -> NodeSpec:
 
 T = NodeType
 
+#: What a new Python Code node starts with: runs as it is, and shows how the tool is described.
+PYTHON_STARTER = '''def main(text: str) -> dict:
+    """Count the words and characters of a text."""
+    return {"words": len(text.split()), "characters": len(text)}
+'''
+
 # ── The catalog (palette order within each category) ─────────────────────────
 
 _SPECS: list[NodeSpec] = [
@@ -418,10 +424,9 @@ _SPECS: list[NodeSpec] = [
         type=T.TOOL_PYTHON,
         ref_prefix="python",
         output_hint="The value main() returned",
-        coming_soon=True,
         label="Python Code",
         description="Run Python code in a sandbox.",
-        default_data={"code": "", "timeout_seconds": 30},
+        default_data={"code": PYTHON_STARTER, "timeout_seconds": 30},
         fields=[
             FieldSpec(
                 key="code",
@@ -429,10 +434,14 @@ _SPECS: list[NodeSpec] = [
                 kind="code",
                 required=True,
                 language="python",
-                rows=10,
-                placeholder="def main(input: str) -> str:\n    return input.upper()",
+                rows=12,
+                placeholder="def main(text: str) -> str:\n    return text.upper()",
+                help="The agent calls main(): its parameters are the tool's arguments, its "
+                "docstring tells the agent when to use it, and what it returns is the result. "
+                "Runs in a sandbox: standard library only, no network, no files kept; print() "
+                "goes to the run's log. Tab indents (Esc, then Tab, leaves the field).",
             ),
-            number("timeout_seconds", "Timeout (s)", 1, 300),
+            number("timeout_seconds", "Timeout (s)", 1, 100),
         ],
     ),
     tool(

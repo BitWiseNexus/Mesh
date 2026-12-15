@@ -1,5 +1,5 @@
 from functools import lru_cache
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -70,6 +70,15 @@ class Settings(BaseSettings):
     #: One call of an agent used as a tool or worker: a whole conversation, which may include
     #: tool calls of its own (each with the limit above).
     agent_tool_timeout_seconds: int = Field(default=300, ge=1)
+
+    # Python Code nodes run in throwaway Docker containers (app/sandbox): no network, read-only,
+    # limited memory / CPU / time. "off": the server has no Docker to use — the nodes say so.
+    python_sandbox: Literal["docker", "off"] = "docker"
+    #: Any image with `python` on its path; the code can import what the image has installed.
+    python_sandbox_image: str = "python:3.12-alpine"
+    python_sandbox_memory_mb: int = Field(default=256, ge=32)
+    #: Sandboxes running at the same time on this server; further calls wait their turn.
+    python_sandbox_max_concurrent: int = Field(default=4, ge=1)
 
     # Encryption of users' saved API keys: Fernet keys, comma-separated — the first encrypts, all
     # decrypt (rotation: put the new key first, re-save, then drop the old one). Required in

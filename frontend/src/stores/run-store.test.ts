@@ -471,6 +471,7 @@ describe("useRunStore", () => {
     const state = useRunStore.getState();
     expect(state.phase).toBe("failed");
     expect(state.error).toBe("Some nodes can't run yet.");
+    expect(state.errorDetails).toEqual(["“If / Else”: can't run yet"]); // shown under it
     expect(state.log.map((l) => l.message)).toEqual([
       "Some nodes can't run yet.",
       "“If / Else”: can't run yet",

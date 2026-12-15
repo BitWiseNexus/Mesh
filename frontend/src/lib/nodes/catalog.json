@@ -514,7 +514,7 @@
       ],
       "outputs": [],
       "defaultData": {
-        "code": "",
+        "code": "def main(text: str) -> dict:\n    \"\"\"Count the words and characters of a text.\"\"\"\n    return {\"words\": len(text.split()), \"characters\": len(text)}\n",
         "timeout_seconds": 30,
         "tool_description": ""
       },
@@ -523,10 +523,11 @@
           "key": "code",
           "label": "Code",
           "kind": "code",
-          "placeholder": "def main(input: str) -> str:\n    return input.upper()",
+          "help": "The agent calls main(): its parameters are the tool's arguments, its docstring tells the agent when to use it, and what it returns is the result. Runs in a sandbox: standard library only, no network, no files kept; print() goes to the run's log. Tab indents (Esc, then Tab, leaves the field).",
+          "placeholder": "def main(text: str) -> str:\n    return text.upper()",
           "required": true,
           "templated": false,
-          "rows": 10,
+          "rows": 12,
           "language": "python"
         },
         {
@@ -536,7 +537,7 @@
           "required": false,
           "templated": false,
           "min": 1,
-          "max": 300,
+          "max": 100,
           "step": 1
         },
         {
@@ -550,7 +551,7 @@
           "rows": 2
         }
       ],
-      "comingSoon": true
+      "comingSoon": false
     },
     {
       "type": "tool_http",

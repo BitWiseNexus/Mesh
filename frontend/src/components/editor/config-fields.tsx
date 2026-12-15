@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type KeyboardEvent } from "react";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { codeKeyEdit } from "@/lib/code-keys";
 import type { FieldDef } from "@/lib/nodes/registry";
 import { cn } from "@/lib/utils";
 
@@ -125,6 +126,30 @@ export function ConfigField({ field, value, onChange, invalid, nodeId }: FieldPr
     requestAnimationFrame(() => textRef.current?.setSelectionRange(caret, caret));
   };
   const textHandlers = { ref: textRef, onSelect: rememberSelection, onBlur: rememberSelection };
+  // Code fields: Tab and Enter indent (lib/code-keys). Esc first lets Tab leave the field.
+  const leaving = useRef(false);
+  const codeKeys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    const wasLeaving = leaving.current;
+    leaving.current = event.key === "Escape";
+    if (event.key !== "Tab" && event.key !== "Enter") return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return;
+    if ((event.key === "Tab" && wasLeaving) || (event.key === "Enter" && event.shiftKey)) return;
+    const el = event.currentTarget;
+    const edit = codeKeyEdit(el.value, el.selectionStart, el.selectionEnd, event.key, event.shiftKey);
+    if (!edit) {
+      if (event.key === "Tab") event.preventDefault(); // nothing to take off: stay in the code
+      return;
+    }
+    event.preventDefault();
+    el.setSelectionRange(edit.from, edit.to);
+    // As typing (not by setting the value): undo keeps working, and React hears about it.
+    const command = edit.insert ? "insertText" : "delete";
+    if (!document.execCommand(command, false, edit.insert)) {
+      el.setRangeText(edit.insert, edit.from, edit.to, "end");
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    el.setSelectionRange(edit.selectFrom, edit.selectTo);
+  };
   const a11y = {
     "aria-invalid": invalid || undefined,
     "aria-required": field.required || undefined,
@@ -176,6 +201,7 @@ export function ConfigField({ field, value, onChange, invalid, nodeId }: FieldPr
           value={typeof value === "string" ? value : ""}
           placeholder={field.placeholder}
           spellCheck={field.kind === "code" ? false : undefined}
+          onKeyDown={field.kind === "code" ? codeKeys : undefined}
           className={cn(field.kind === "code" && "font-mono text-xs")}
           onChange={(e) => onChange(e.target.value)}
         />
