@@ -42,6 +42,36 @@ another terminal are reused, and an emulator left over from an earlier session i
 | http://localhost:8000/docs | API docs |
 | http://127.0.0.1:4000 | Firebase emulator UI |
 
+## Running with Docker
+
+To try Mesh without installing Node, Python, Java or the Firebase CLI — only
+[Docker](https://docs.docker.com/get-started/get-docker/):
+
+```bash
+docker compose up --build
+```
+
+Then open http://localhost:3000 (the API is on :8000, the emulator UI on :4000). The first build
+takes a few minutes. `docker compose down` stops it and keeps your users, flows and files;
+`docker compose down --volumes` deletes them.
+
+- It runs the same three parts as `npm run dev` — Firebase emulators, backend, frontend — on the
+  same ports, so run one or the other.
+- Provider keys are read from `backend/.env` when that file exists.
+- This is for trying Mesh and for local use, not a production setup: sign-in and data are the
+  Firebase emulators, which have no access control, so the ports are only reachable from your
+  own machine.
+- Data is written to the Docker volume when the stack is *stopped*; if the emulator container is
+  killed or crashes, what changed since it started is lost.
+- **Python Code** is off by default, because it needs a Docker daemon to start its sandboxes.
+  `docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up --build` turns it on by
+  giving the backend your machine's Docker — read the warning at the top of
+  `docker-compose.sandbox.yml` first.
+
+The images are also the starting point for a deployment: `backend/Dockerfile` takes its settings
+from the environment (`backend/.env.example`), and `frontend/Dockerfile` takes the
+`NEXT_PUBLIC_*` values as build arguments.
+
 ## Templates
 
 **Templates** on the Flows page opens a gallery of ready-made flows — a research assistant, a
@@ -195,4 +225,5 @@ cd frontend && npx playwright install chromium && npm run test:e2e
 cd frontend && npm run test:e2e:ci
 ```
 
-CI runs all four suites on every push and pull request (`.github/workflows/ci.yml`).
+CI runs all four suites on every push and pull request (`.github/workflows/ci.yml`), and also
+builds the Docker images, starts the stack and runs sandboxed Python code in it.

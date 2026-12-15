@@ -78,6 +78,56 @@ jobs:
       - run: npm ci --prefix firebase
       - run: npm run test:rules
 
+  docker:
+    name: Docker images (build, start, run Python code)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # Both files: the second one lets the backend start Python sandboxes on the runner's Docker.
+      COMPOSE_FILE: docker-compose.yml:docker-compose.sandbox.yml
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build and start the stack
+        run: |
+          echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
+          export DOCKER_GID=$(stat -c %g /var/run/docker.sock)
+          docker compose up --build --detach --wait --wait-timeout 300
+
+      - name: The API reaches its database and the app answers
+        run: |
+          curl --fail --silent --show-error http://127.0.0.1:8000/health/deps
+          curl --fail --silent --show-error --output /dev/null http://127.0.0.1:3000/login
+
+      # From inside the backend container, through the mounted Docker socket.
+      - name: Python Code runs in a sandbox
+        run: |
+          docker pull --quiet python:3.12-alpine
+          docker compose exec -T backend python -c "
+          import asyncio
+          from app.sandbox import run_python
+          result = asyncio.run(run_python('def main(n: int): return n * 2', {'n': 21}, time_limit=20))
+          assert result.value == 42, result
+          print('sandbox ok:', result.value)
+          "
+
+      # Stopping writes the emulators' data to the volume; starting reads it back.
+      - name: Data survives a restart
+        env:
+          DOCUMENTS: http://127.0.0.1:8080/v1/projects/demo-mesh/databases/(default)/documents
+        run: |
+          curl --fail --silent --show-error --request POST "$DOCUMENTS/ci_checks?documentId=kept" \
+            --header "Authorization: Bearer owner" --header "Content-Type: application/json" \
+            --data '{"fields": {"value": {"stringValue": "still here"}}}'
+          docker compose down
+          docker compose up --detach --wait --wait-timeout 300
+          curl --fail --silent --show-error "$DOCUMENTS/ci_checks/kept" \
+            --header "Authorization: Bearer owner" | grep "still here"
+
+      - name: Logs
+        if: failure()
+        run: docker compose logs --no-color
+
   e2e:
     name: End-to-end (full stack)
     runs-on: ubuntu-24.04

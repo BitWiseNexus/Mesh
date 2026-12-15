@@ -1,0 +1,22 @@
+# Installed and built inside the image.
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Local settings stay out of images: NEXT_PUBLIC_* values are build arguments.
+.env
+.env.*
+
+test-results/
+playwright-report/
+coverage/
+*.log
+
+# Tests aren't part of the image (some read fixtures from ../shared, outside this folder).
+**/*.test.ts
+**/*.test.tsx
+e2e/
+playwright.config.ts
+vitest.config.mts
+vitest.setup.ts

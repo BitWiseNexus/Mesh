@@ -1,0 +1,5 @@
+# The image needs the rules, the indexes and its own config — not the rules tests.
+node_modules/
+tests/
+scripts/
+*.log

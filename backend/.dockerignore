@@ -1,0 +1,14 @@
+# Keys stay out of images: settings are passed as environment variables.
+.env
+.env.*
+*service-account*.json
+serviceAccount*.json
+
+.venv/
+tests/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.log

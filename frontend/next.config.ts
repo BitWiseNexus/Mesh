@@ -1,7 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  // The Docker image (frontend/Dockerfile) asks for a self-contained server: `.next/standalone`.
+  output: process.env.NEXT_OUTPUT === "standalone" ? "standalone" : undefined,
   cacheComponents: true,
   async redirects() {
     // The pre-dashboard editor lived at /canvas.

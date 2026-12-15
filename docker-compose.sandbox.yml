@@ -1,0 +1,25 @@
+# Turns the Python Code tool on in the Docker stack:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up --build
+#
+# WARNING — read before using. Python Code runs each call in a throwaway container, so the
+# backend must be able to start containers. This file gives it this machine's Docker
+# (/var/run/docker.sock). Whoever controls a Docker daemon controls the machine it runs on: the
+# sandboxes themselves stay locked down (no network, read-only, unprivileged), but the *backend*
+# container becomes as trusted as you are. Fine on your own computer; don't do it on a server
+# that other people can reach.
+#
+# On Linux the socket belongs to the `docker` group — pass its id:
+#
+#   DOCKER_GID=$(stat -c %g /var/run/docker.sock) docker compose -f … -f … up --build
+#
+# (Docker Desktop on Windows and macOS needs nothing: there it belongs to group 0, the default.)
+
+services:
+  backend:
+    environment:
+      PYTHON_SANDBOX: docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    group_add:
+      - "${DOCKER_GID:-0}"

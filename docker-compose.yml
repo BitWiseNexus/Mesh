@@ -1,0 +1,99 @@
+# All of Mesh in containers, on the Firebase emulators — nothing to install but Docker:
+#
+#   docker compose up --build       then open http://localhost:3000
+#   docker compose down             stops it; users, flows and files are kept
+#   docker compose down --volumes   stops it and deletes them
+#
+# For trying Mesh out and for local use, not a production setup: sign-in and data are the
+# Firebase *emulators*, which have no access control — so every port is published on this
+# machine only (127.0.0.1). It uses the same ports as `npm run dev`; run one or the other.
+#
+# Provider keys (OPENAI_API_KEY, GEMINI_API_KEY, …) are read from backend/.env when that file
+# exists; without any, use the `mock/echo` and `mock/tools` models.
+#
+# The Python Code tool is off here: it needs a Docker daemon. To let the backend use this
+# machine's, add the second file (and read the warning in it):
+#
+#   docker compose -f docker-compose.yml -f docker-compose.sandbox.yml up --build
+
+name: mesh
+
+services:
+  firebase:
+    build: ./firebase
+    init: true
+    # Stopping writes the data to the volume; give it the time.
+    stop_grace_period: 1m
+    volumes:
+      - emulator-data:/data
+    ports:
+      # The browser talks to these directly.
+      - "127.0.0.1:9099:9099" # Auth
+      - "127.0.0.1:8080:8080" # Firestore
+      - "127.0.0.1:9199:9199" # Storage
+      # The emulator UI (http://localhost:4000) and what it connects to.
+      - "127.0.0.1:4000:4000"
+      - "127.0.0.1:4400:4400"
+      - "127.0.0.1:4500:4500"
+      - "127.0.0.1:9150:9150"
+    healthcheck:
+      test: ["CMD", "node", "healthcheck.mjs"]
+      interval: 5s
+      timeout: 10s
+      retries: 5
+      start_period: 2m
+      start_interval: 3s
+
+  backend:
+    build: ./backend
+    init: true
+    depends_on:
+      firebase:
+        condition: service_healthy
+    env_file:
+      - path: backend/.env
+        required: false
+    environment:
+      USE_FIREBASE_EMULATORS: "true"
+      FIREBASE_PROJECT_ID: demo-mesh
+      FIRESTORE_EMULATOR_HOST: firebase:8080
+      FIREBASE_AUTH_EMULATOR_HOST: firebase:9099
+      FIREBASE_STORAGE_EMULATOR_HOST: firebase:9199
+      CORS_ORIGINS: '["http://localhost:3000", "http://127.0.0.1:3000"]'
+      PYTHON_SANDBOX: "off"
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 1m
+      start_interval: 2s
+
+  frontend:
+    build: ./frontend
+    init: true
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/login').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 1m
+      start_interval: 2s
+
+volumes:
+  emulator-data:
